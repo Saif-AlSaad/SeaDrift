@@ -10,7 +10,12 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { GameAudio } from "./audio";
 import { addBoatDecor, BOAT_SPECS, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
-import { MODE_DIFFICULTY_MULT, type EnvironmentMode, type GameSettings } from "./storage";
+import {
+  MODE_DIFFICULTY_MULT,
+  type EnvironmentMode,
+  type GameSettings,
+  type MangroveTimeMode,
+} from "./storage";
 import {
   makeFishScaleTexture,
   makeTunaGeometry,
@@ -35,6 +40,7 @@ import {
   makeLilyMatGeometry,
   makeMangroveArchGeometry,
   makeMangroveArchetype,
+  makeMangroveBankGeometry,
   makeMangroveBarkTexture,
   makeMudbankIsletGeometry,
   makeRootSnagGeometry,
@@ -43,7 +49,7 @@ import {
   makeWaterLilyGeometry,
   type RiverGatorRig,
   type SpiritHavenRig,
-} from "./mangrove";
+} from "./mangroveV2";
 import {
   CANAL_BLOCK_LENGTH,
   CANAL_QUAY_X,
@@ -196,16 +202,18 @@ uniform float uStorm;
 uniform float uFlash;
 uniform float uMangrove;
 uniform float uCanal;
+uniform float uMoonWeight;
 vec3 skyColor(vec3 d) {
   float y = max(d.y, 0.0);
   float s = max(dot(d, uSunDir), 0.0);
   float m = max(dot(d, uMoonDir), 0.0);
+  float mNight = uMangrove * uMoonWeight;
   float hz = 1.0 - smoothstep(0.0, 0.34, y);
   vec3 warm = mix(uHaze, uHorizon, pow(s, 1.8));
   vec3 col = mix(warm, uMid, smoothstep(0.0, 0.2, y));
   col = mix(col, uZenith, smoothstep(0.08, 0.62, y));
-  col += uSunColor * (pow(s, 9.0) * 0.21 * hz + pow(s, 72.0) * 0.34) * uSunGlare * (1.0 - uMangrove);
-  col += uSunColor * (pow(m, 14.0) * 0.14 + pow(m, 90.0) * 0.24) * uMangrove * (0.4 + 0.6 * uSunGlare);
+  col += uSunColor * (pow(s, 9.0) * 0.21 * hz + pow(s, 72.0) * 0.34) * uSunGlare * (1.0 - mNight);
+  col += uSunColor * (pow(m, 14.0) * 0.14 + pow(m, 90.0) * 0.24) * mNight * (0.4 + 0.6 * uSunGlare);
   col = mix(col, mix(col, vec3(dot(col, vec3(0.3, 0.5, 0.2))), 0.6) * 0.24 + vec3(0.010, 0.015, 0.019), uStorm * 0.85);
   col += uFlash * vec3(0.10, 0.13, 0.2);
   return col;
@@ -524,6 +532,15 @@ interface AtmosphereConfig {
   fogColor: THREE.Color;
   hemiInt: number;
   sunInt: number;
+  hemiSky?: THREE.Color;
+  hemiGround?: THREE.Color;
+  lightDir?: THREE.Vector3;
+  moonWeight?: number;
+  starVis?: number;
+  fireflyK?: number;
+  exposure?: number;
+  lanternScale?: number;
+  bioIntensity?: number;
 }
 
 const BIOMES: Record<"dusk" | "abyss" | "graveyard", AtmosphereConfig> = {
@@ -577,70 +594,81 @@ const BIOMES: Record<"dusk" | "abyss" | "graveyard", AtmosphereConfig> = {
   },
 };
 
-const MANGROVE_AREAS: Record<"entrance" | "passage" | "grove" | "ancient", AtmosphereConfig> = {
-  entrance: {
-    name: "Forest Entrance",
-    horizon: new THREE.Color("#0d3036"),
-    mid: new THREE.Color("#071c25"),
-    zenith: new THREE.Color("#030c14"),
-    haze: new THREE.Color("#0b282e"),
-    sunColor: new THREE.Color("#a8c9d2"),
-    sunGlare: 0.30,
-    starBoost: 0.7,
-    deep: new THREE.Color("#062D2B"),
-    scatter: new THREE.Color("#155D55"),
+const MANGROVE_TIMES: Record<"dawn" | "golden" | "moonlit", AtmosphereConfig> = {
+  dawn: {
+    name: "Dawn Mist",
+    horizon: new THREE.Color("#f0c9a0"),
+    mid: new THREE.Color("#7d9cab"),
+    zenith: new THREE.Color("#3f6e8a"),
+    haze: new THREE.Color("#d6bfa0"),
+    sunColor: new THREE.Color("#ffd9a8"),
+    sunGlare: 0.55,
+    starBoost: 0.0,
+    deep: new THREE.Color("#0d3a3c"),
+    scatter: new THREE.Color("#20766e"),
+    fogDensity: 0.0075,
+    fogColor: new THREE.Color("#b9b4a2"),
+    hemiInt: 1.15,
+    sunInt: 2.4,
+    hemiSky: new THREE.Color("#a8c4cc"),
+    hemiGround: new THREE.Color("#4a5a46"),
+    lightDir: new THREE.Vector3(60, 22, -30).normalize(),
+    moonWeight: 0.0,
+    starVis: 0.0,
+    fireflyK: 0.15,
+    exposure: 1.0,
+    lanternScale: 0.22,
+    bioIntensity: 0.35,
+  },
+  golden: {
+    name: "Golden Hour",
+    horizon: new THREE.Color("#ffb06a"),
+    mid: new THREE.Color("#8e7b7e"),
+    zenith: new THREE.Color("#2f5a90"),
+    haze: new THREE.Color("#e29f66"),
+    sunColor: new THREE.Color("#ffc890"),
+    sunGlare: 0.85,
+    starBoost: 0.0,
+    deep: new THREE.Color("#0b3640"),
+    scatter: new THREE.Color("#237e7a"),
+    fogDensity: 0.0062,
+    fogColor: new THREE.Color("#c98f62"),
+    hemiInt: 1.1,
+    sunInt: 2.9,
+    hemiSky: new THREE.Color("#a8b8d8"),
+    hemiGround: new THREE.Color("#5a4a30"),
+    lightDir: new THREE.Vector3(-70, 24, -50).normalize(),
+    moonWeight: 0.0,
+    starVis: 0.0,
+    fireflyK: 0.05,
+    exposure: 1.0,
+    lanternScale: 0.16,
+    bioIntensity: 0.25,
+  },
+  moonlit: {
+    name: "Moonlit",
+    horizon: new THREE.Color("#143a40"),
+    mid: new THREE.Color("#0a2029"),
+    zenith: new THREE.Color("#030a14"),
+    haze: new THREE.Color("#102f35"),
+    sunColor: new THREE.Color("#9fc4ff"),
+    sunGlare: 0.4,
+    starBoost: 0.95,
+    deep: new THREE.Color("#04161a"),
+    scatter: new THREE.Color("#155d55"),
     fogDensity: 0.0085,
-    fogColor: new THREE.Color("#071C25"),
-    hemiInt: 0.44,
-    sunInt: 0.78,
-  },
-  passage: {
-    name: "Dense Mangrove Passage",
-    horizon: new THREE.Color("#082026"),
-    mid: new THREE.Color("#05141c"),
-    zenith: new THREE.Color("#02080e"),
-    haze: new THREE.Color("#071a20"),
-    sunColor: new THREE.Color("#93b8c4"),
-    sunGlare: 0.18,
-    starBoost: 0.45,
-    deep: new THREE.Color("#042120"),
-    scatter: new THREE.Color("#104c46"),
-    fogDensity: 0.0122,
-    fogColor: new THREE.Color("#06161e"),
-    hemiInt: 0.34,
-    sunInt: 0.52,
-  },
-  grove: {
-    name: "Bioluminescent Grove",
-    horizon: new THREE.Color("#0b2c32"),
-    mid: new THREE.Color("#061b24"),
-    zenith: new THREE.Color("#020b12"),
-    haze: new THREE.Color("#0a252a"),
-    sunColor: new THREE.Color("#9ec9d4"),
-    sunGlare: 0.24,
-    starBoost: 0.65,
-    deep: new THREE.Color("#052827"),
-    scatter: new THREE.Color("#196d62"),
-    fogDensity: 0.0102,
-    fogColor: new THREE.Color("#071f26"),
-    hemiInt: 0.42,
-    sunInt: 0.64,
-  },
-  ancient: {
-    name: "Ancient Mangrove",
-    horizon: new THREE.Color("#06191f"),
-    mid: new THREE.Color("#031017"),
-    zenith: new THREE.Color("#01060b"),
-    haze: new THREE.Color("#051419"),
-    sunColor: new THREE.Color("#85aab7"),
-    sunGlare: 0.14,
-    starBoost: 0.35,
-    deep: new THREE.Color("#031919"),
-    scatter: new THREE.Color("#0e433d"),
-    fogDensity: 0.0145,
-    fogColor: new THREE.Color("#051319"),
-    hemiInt: 0.30,
-    sunInt: 0.44,
+    fogColor: new THREE.Color("#0e2a2e"),
+    hemiInt: 0.9,
+    sunInt: 1.2,
+    hemiSky: new THREE.Color("#5f9a9a"),
+    hemiGround: new THREE.Color("#14201a"),
+    lightDir: new THREE.Vector3(-30, 40, -50).normalize(),
+    moonWeight: 1.0,
+    starVis: 1.0,
+    fireflyK: 1.0,
+    exposure: 1.15,
+    lanternScale: 1.0,
+    bioIntensity: 0.95,
   },
 };
 
@@ -711,17 +739,18 @@ const CANAL_AREAS: Record<"golden" | "merchant" | "warehouse" | "oldtown", Atmos
   },
 };
 
-function resolveAreaKey(env: EnvironmentMode, distMeters: number): { key: string; cfg: AtmosphereConfig } {
+function resolveAreaKey(
+  env: EnvironmentMode,
+  distMeters: number,
+  mangroveTime: MangroveTimeMode = "cycle",
+): { key: string; cfg: AtmosphereConfig } {
   if (env === "mangrove") {
-    const key =
-      distMeters >= 850
-        ? "ancient"
-        : distMeters >= 550
-          ? "grove"
-          : distMeters >= 250
-            ? "passage"
-            : "entrance";
-    return { key, cfg: MANGROVE_AREAS[key] };
+    if (mangroveTime !== "cycle") {
+      return { key: mangroveTime, cfg: MANGROVE_TIMES[mangroveTime] };
+    }
+    const phase = distMeters % 900;
+    const key = phase < 300 ? "dawn" : phase < 600 ? "golden" : "moonlit";
+    return { key, cfg: MANGROVE_TIMES[key] };
   }
   if (env === "canal") {
     const idx = getCanalDistrictIndex(distMeters);
@@ -819,7 +848,9 @@ export class GameEngine {
     uFlash: { value: 0 },
     uSunGlare: { value: 1.0 },
     uStarBoost: { value: 1.0 },
+    uStarVis: { value: 1.0 },
     uMangrove: { value: 0.0 },
+    uMoonWeight: { value: 0.0 },
     uCanal: { value: 0.0 },
     uSunDir: { value: sunDir() },
     uMoonDir: { value: moonDir() },
@@ -840,6 +871,12 @@ export class GameEngine {
   private uDeepColor = new THREE.Color("#08323f");
   private uScatterColor = new THREE.Color("#1ea49c");
   private sunGlareMult = 1.0;
+  private mangroveTime: MangroveTimeMode = "cycle";
+  private curLightDir = sunDir();
+  private targetLightDir = new THREE.Vector3();
+  private uLanternScale = 1.0;
+  private tmpHemiSky = new THREE.Color("#8fa9bd");
+  private tmpHemiGround = new THREE.Color("#1a2a30");
 
   // Biomes & Lighthouse Haven
   private currentBiome = "dusk";
@@ -868,6 +905,8 @@ export class GameEngine {
   private mFerns: Array<{ x: number; z: number; yaw: number; scale: number }> = [];
   private mLilies: Array<{ x: number; z: number; yaw: number; scale: number }> = [];
   private mBios: Array<{ x: number; z: number; yaw: number; scale: number }> = [];
+  private mBanks: Array<{ mesh: THREE.Mesh; z: number }> = [];
+  private mBioMat?: THREE.MeshStandardMaterial;
   private fireflies!: THREE.Points;
   private fMat!: THREE.ShaderMaterial;
   private fPos!: Float32Array;
@@ -1227,35 +1266,41 @@ export class GameEngine {
     if (!isMangrove && this.spiritHaven) {
       this.spiritHaven.group.visible = false;
     }
-    if (isMangrove) {
-      this.sun.position.copy(moonDir()).multiplyScalar(200);
-      this.sun.color.set("#a8c9d2");
-      this.hemi.color.set("#5c8f99");
-      this.hemi.groundColor.set("#051a19");
-    } else if (isCanal) {
-      this.sun.position.set(60, 38, -30);
-      this.sun.color.set("#ffd2a0");
-      this.hemi.color.set("#9db6e6");
-      this.hemi.groundColor.set("#6a5a4a");
-    } else {
-      this.sun.position.copy(sunDir()).multiplyScalar(200);
-      this.sun.color.set("#f6aa68");
-      this.hemi.color.set("#8fa9bd");
-      this.hemi.groundColor.set("#1a2a30");
+    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime);
+    const cfg = startArea.cfg;
+    const defaultSunDir = isCanal ? new THREE.Vector3(60, 38, -30).normalize() : sunDir();
+    const initDir = isMangrove ? (cfg.lightDir ?? moonDir()) : defaultSunDir;
+
+    if (snapAtmosphere) {
+      this.curLightDir.copy(initDir);
+      this.sun.position.copy(initDir).multiplyScalar(200);
+      this.sun.color.copy(cfg.sunColor);
+      if (isMangrove) {
+        this.hemi.color.copy(cfg.hemiSky ?? new THREE.Color("#5c8f99"));
+        this.hemi.groundColor.copy(cfg.hemiGround ?? new THREE.Color("#051a19"));
+      } else if (isCanal) {
+        this.hemi.color.set("#9db6e6");
+        this.hemi.groundColor.set("#6a5a4a");
+      } else {
+        this.hemi.color.set("#8fa9bd");
+        this.hemi.groundColor.set("#1a2a30");
+      }
     }
     if (this.boat && this.waterMesh) {
       this.boatY = this.surf(this.boat.position.x, this.boat.position.z);
     }
 
-    const startArea = resolveAreaKey(this.environment, 0);
     this.currentBiome = startArea.key;
     this.currentBiomeName = startArea.cfg.name;
     this.lastBiomeAnnounced = startArea.key;
 
     if (snapAtmosphere) {
-      const cfg = startArea.cfg;
       const U = this.U;
       U.uMangrove.value = isMangrove ? 1.0 : 0.0;
+      U.uMoonWeight.value = isMangrove ? (cfg.moonWeight ?? 1.0) : 0.0;
+      U.uStarVis.value = isMangrove ? (cfg.starVis ?? 1.0) : 1.0;
+      U.uSunDir.value.copy(isMangrove ? initDir : sunDir());
+      U.uMoonDir.value.copy(isMangrove ? initDir : moonDir());
       U.uCanal.value = isCanal ? 1.0 : 0.0;
       if (this.canalGlowMat) {
         this.canalGlowMat.uniforms.uK.value = isCanal ? 0.42 : 0.0;
@@ -1274,12 +1319,18 @@ export class GameEngine {
       this.fog.color.copy(cfg.fogColor);
       this.hemi.intensity = cfg.hemiInt;
       this.sun.intensity = cfg.sunInt;
+      this.renderer.toneMappingExposure = isMangrove ? (cfg.exposure ?? 1.15) : 1.04;
+      this.uLanternScale = isMangrove ? (cfg.lanternScale ?? 1.0) : 1.0;
+      if (this.fMat) this.fMat.uniforms.uK.value = isMangrove ? (cfg.fireflyK ?? 1.0) : 0.0;
+      if (this.mBioMat) this.mBioMat.emissiveIntensity = isMangrove ? (cfg.bioIntensity ?? 0.95) : 0.95;
     }
   }
 
   applySettings(s: GameSettings) {
     const prevEnv = this.environment;
+    const prevTime = this.mangroveTime;
     this.environment = s.environment ?? "sea";
+    this.mangroveTime = s.mangroveTime ?? "cycle";
     this.screenShakeEnabled = s.screenShake;
     this.touchControl = s.touchControl;
     this.haptics = s.haptics;
@@ -1289,8 +1340,8 @@ export class GameEngine {
       this.setBoatLevel(s.boatLevel);
     }
 
-    if (this.state === "menu" || prevEnv !== this.environment) {
-      this.syncEnvironmentVisuals(this.state === "menu");
+    if (this.state === "menu" || prevEnv !== this.environment || prevTime !== this.mangroveTime) {
+      this.syncEnvironmentVisuals(this.state === "menu" && prevEnv !== this.environment);
     }
 
     if (s.quality === "auto") {
@@ -1306,10 +1357,12 @@ export class GameEngine {
   }
 
   /** Switch the live 3D menu preview environment (e.g., on Home or Mode Selection hover/reveal). */
-  previewEnvironment(env: EnvironmentMode, snap = false) {
+  previewEnvironment(env: EnvironmentMode, snap = false, mangroveTime?: MangroveTimeMode) {
     if (this.state !== "menu") return;
-    if (this.environment === env && !snap) return;
+    const nextTime = mangroveTime ?? this.mangroveTime;
+    if (this.environment === env && this.mangroveTime === nextTime && !snap) return;
     this.environment = env;
+    this.mangroveTime = nextTime;
     this.syncEnvironmentVisuals(snap);
   }
 
@@ -1759,6 +1812,7 @@ export class GameEngine {
         uniform float uTime;
         uniform float uCloudShift;
         uniform float uStarBoost;
+        uniform float uStarVis;
         varying vec3 vDir;
         ${GLSL_SKY}
         ${GLSL_NOISE}
@@ -1767,9 +1821,10 @@ export class GameEngine {
           vec3 col = skyColor(d);
           float s = max(dot(d, uSunDir), 0.0);
           float calm = 1.0 - uStorm;
+          float mNight = uMangrove * uMoonWeight;
 
           // stars
-          float starMask = smoothstep(0.15, 0.75, d.y) * calm * mix(1.0, 0.38, uMangrove);
+          float starMask = smoothstep(0.15, 0.75, d.y) * calm * mix(1.0, 0.38, uMangrove) * uStarVis;
           if (starMask > 0.01) {
             vec2 sp = d.xz / (d.y + 0.35) * 48.0;
             vec2 cell = floor(sp);
@@ -1802,12 +1857,12 @@ export class GameEngine {
             }
           }
 
-          // soft dusk sun disk (eye-friendly, no blinding flare)
-          col += uSunColor * smoothstep(0.99935, 0.99985, s) * 1.85 * calm * uSunGlare * (1.0 - uMangrove);
+          // soft dusk / dawn / golden sun disk
+          col += uSunColor * smoothstep(0.99935, 0.99985, s) * 1.85 * calm * uSunGlare * (1.0 - mNight);
 
-          // midnight moon disk & silver-teal corona in mangrove mode
+          // midnight moon disk & silver-teal corona in moonlit mangrove mode
           float md = max(dot(d, uMoonDir), 0.0);
-          col += uSunColor * smoothstep(0.9988, 0.99945, md) * 1.55 * calm * uMangrove;
+          col += uSunColor * smoothstep(0.9988, 0.99945, md) * 1.55 * calm * mNight;
 
           // clouds
           float cm = smoothstep(-0.01, 0.1, d.y);
@@ -1819,8 +1874,10 @@ export class GameEngine {
             float cover = mix(0.5, 0.27, uStorm);
             float dens = smoothstep(cover, cover + 0.28, c) * cm;
             float thin = 1.0 - smoothstep(cover, cover + 0.4, c);
-            float litAmt = mix(pow(s, 4.0) * uSunGlare, pow(md, 5.0) * 0.75, uMangrove);
-            vec3 cDark = mix(vec3(0.085, 0.07, 0.10), vec3(0.012, 0.025, 0.032), uMangrove);
+            float litAmt = mix(pow(s, 4.0) * uSunGlare, pow(md, 5.0) * 0.75, mNight);
+            vec3 mDayCloud = mix(uHaze * 0.58, vec3(0.085, 0.07, 0.10), 0.35);
+            vec3 mCloudDark = mix(mDayCloud, vec3(0.012, 0.025, 0.032), uMoonWeight);
+            vec3 cDark = mix(vec3(0.085, 0.07, 0.10), mCloudDark, uMangrove);
             cDark = mix(cDark, vec3(0.008, 0.011, 0.014), uStorm);
             vec3 cLit = mix(uHorizon * 0.78, uSunColor * 1.15, litAmt) * (0.3 + 0.7 * calm);
             vec3 cc = mix(cDark, cLit, thin * (0.25 + 0.75 * litAmt));
@@ -1836,8 +1893,10 @@ export class GameEngine {
             float bankWall = smoothstep(0.18, 0.65, abs(d.x)) * 0.08;
             float treeH = crown + bankWall;
             float treeMask = (1.0 - smoothstep(treeH - 0.018, treeH + 0.012, d.y)) * smoothstep(-0.04, 0.015, d.y);
-            vec3 silCol = mix(uMid * 0.45, vec3(0.012, 0.036, 0.034), 0.75);
-            col = mix(col, silCol, treeMask * uMangrove * 0.92);
+            vec3 daySilCol = mix(uHaze * 0.56, vec3(0.055, 0.11, 0.095), 0.38);
+            vec3 nightSilCol = mix(uMid * 0.45, vec3(0.012, 0.036, 0.034), 0.75);
+            vec3 silCol = mix(daySilCol, nightSilCol, uMoonWeight);
+            col = mix(col, silCol, treeMask * uMangrove * mix(0.68, 0.92, uMoonWeight));
           }
 
           col += (hash21(gl_FragCoord.xy) - 0.5) * 0.004;
@@ -1931,18 +1990,20 @@ export class GameEngine {
           vec3 refl = skyColor(Rs);
 
           float calm = 1.0 - uStorm;
+          float mNight = uMangrove * uMoonWeight;
           float sunFace = max(dot(-V, uSunDir), 0.0);
           sunFace *= sunFace;
           float crest = clamp(h0 / max(uAmp, 0.5) * 0.6 + 0.45, 0.0, 1.0);
-          vec3 body = uDeep + uScatter * (0.10 + 0.28 * sunFace * calm * (1.0 - uMangrove)) * crest;
+          vec3 body = uDeep + uScatter * (0.10 + 0.28 * sunFace * calm * (1.0 - mNight)) * crest;
 
-          // --- mangrove canopy-gap moonlight dapple & deeper bank overhang shadows ---
+          // --- mangrove canopy-gap light dapple & bank overhang shadows ---
           if (uMangrove > 0.001) {
             float channelMask = smoothstep(24.0, 4.0, abs(p.x));
             float gapNoise = smoothstep(0.32, 0.78, vnoise(p * 0.072 + vec2(0.0, 1.4)));
             float dapple = mix(0.35, 1.0, channelMask * gapNoise);
-            body = mix(body, body * (0.55 + 0.65 * dapple) + uScatter * 0.14 * dapple, uMangrove);
-            refl *= mix(1.0, 0.48 + 0.52 * channelMask, uMangrove);
+            float baseShade = mix(0.76 + 0.34 * dapple, 0.55 + 0.65 * dapple, uMoonWeight);
+            body = mix(body, body * baseShade + uScatter * 0.14 * dapple, uMangrove);
+            refl *= mix(1.0, mix(0.74, 0.48, uMoonWeight) + mix(0.26, 0.52, uMoonWeight) * channelMask, uMangrove);
           }
 
           // --- sheltered canal quay wall darkening along outer channel ---
@@ -1955,12 +2016,12 @@ export class GameEngine {
           body *= 1.0 - uStorm * 0.5;
           vec3 col = mix(body, refl, F);
 
-          // --- controlled sun glitter (sea) & cool moonlight trail (mangrove) ---
+          // --- controlled sun glitter (sea/dawn/golden) & cool moonlight trail (moonlit mangrove) ---
           float sd = max(dot(R, uSunDir), 0.0);
-          col += uSunColor * pow(sd, mix(90.0, 580.0, fFine)) * mix(0.9, 4.0, fFine) * calm * uSunGlare * (1.0 - uMangrove);
+          col += uSunColor * pow(sd, mix(90.0, 580.0, fFine)) * mix(0.9, 4.0, fFine) * calm * uSunGlare * (1.0 - mNight);
           float mrd = max(dot(R, uMoonDir), 0.0);
           float moonChannel = smoothstep(25.0, 3.0, abs(p.x));
-          col += uSunColor * pow(mrd, mix(55.0, 260.0, fFine)) * mix(0.35, 1.4, fFine) * calm * uMangrove * (0.35 + 0.65 * moonChannel);
+          col += uSunColor * pow(mrd, mix(55.0, 260.0, fFine)) * mix(0.35, 1.4, fFine) * calm * mNight * (0.35 + 0.65 * moonChannel);
 
           // --- lantern, wisps & mine beacon light on the water ---
           vec3 glowDiff = vec3(0.0);
@@ -3324,9 +3385,26 @@ export class GameEngine {
     });
     const canopyMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.74,
+      roughness: 0.55,
       metalness: 0.04,
     });
+
+    // Shoreline mud banks grounding mangrove roots into the water channel
+    const bankGeo = makeMangroveBankGeometry(7.7, 48);
+    const bankMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
+    for (let i = 0; i < 6; i++) {
+      for (const side of [-1, 1] as const) {
+        const bm = new THREE.Mesh(bankGeo, bankMat);
+        bm.rotation.y = side < 0 ? Math.PI : 0;
+        bm.position.set(side * 16.6, 0, -i * 48 + 96);
+        this.mangroveGroup.add(bm);
+        this.mBanks.push({ mesh: bm, z: -i * 48 + 96 });
+      }
+    }
 
     const TREE_VARIANTS = 4;
     const perVariant = this.isMobile ? 16 : 22; // 64 or 88 trees across 8 draw calls
@@ -3396,6 +3474,7 @@ export class GameEngine {
       roughness: 0.45,
       side: THREE.DoubleSide,
     });
+    this.mBioMat = bioMat;
 
     const fernCount = this.isMobile ? 44 : 68;
     const lilyCount = this.isMobile ? 22 : 34;
@@ -3429,6 +3508,7 @@ export class GameEngine {
       uniforms: {
         uTime: this.U.uTime,
         uScale: { value: this.viewH * 0.85 },
+        uK: { value: 1.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -3456,13 +3536,14 @@ export class GameEngine {
         }
       `,
       fragmentShader: /* glsl */ `
+        uniform float uK;
         varying float vAlpha;
         void main() {
           float r = length(gl_PointCoord - 0.5) * 2.0;
           if (r > 1.0) discard;
           float g = exp(-r * r * 3.8);
           vec3 col = mix(vec3(0.79, 0.91, 0.55), vec3(1.0, 0.98, 0.82), smoothstep(0.45, 0.0, r));
-          gl_FragColor = vec4(col * g, g * vAlpha * 0.92);
+          gl_FragColor = vec4(col * g, g * vAlpha * 0.92 * uK);
         }
       `,
     });
@@ -3584,6 +3665,13 @@ export class GameEngine {
   }
 
   private resetMangroveCorridor(baseZ: number) {
+    for (let i = 0; i < this.mBanks.length; i++) {
+      const slot = Math.floor(i / 2);
+      const z = baseZ - slot * 48 + 96;
+      this.mBanks[i].z = z;
+      this.mBanks[i].mesh.position.z = z;
+    }
+
     let cursorZ = baseZ + 22;
     for (let i = 0; i < this.mTrees.length; i++) {
       const slot = this.mTrees[i];
@@ -3665,6 +3753,13 @@ export class GameEngine {
   }
 
   private updateMangroveForest(bz: number) {
+    // Recycle shoreline mud banks smoothly along -Z
+    for (const b of this.mBanks) {
+      while (b.z - 24 > bz + 40) b.z -= 288;
+      while (b.z + 24 < bz - 250) b.z += 288;
+      b.mesh.position.z = b.z;
+    }
+
     const behind = bz + 34;
     const d = this.mDummy;
     const dirtyTrees = new Array<boolean>(this.mTreeBarkInst.length).fill(false);
@@ -4575,7 +4670,7 @@ export class GameEngine {
       cf.active = false;
       cf.rig.group.visible = false;
     }
-    const startArea = resolveAreaKey(this.environment, 0);
+    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime);
     this.currentBiome = startArea.key;
     this.currentBiomeName = startArea.cfg.name;
     this.lastBiomeAnnounced = startArea.key;
@@ -5116,7 +5211,7 @@ export class GameEngine {
     }
 
     // ---------- biomes & atmosphere ----------
-    const resolvedArea = resolveAreaKey(this.environment, distMeters);
+    const resolvedArea = resolveAreaKey(this.environment, distMeters, this.mangroveTime);
     if (this.state === "playing" && resolvedArea.key !== this.lastBiomeAnnounced) {
       this.lastBiomeAnnounced = resolvedArea.key;
       this.currentBiome = resolvedArea.key;
@@ -5125,7 +5220,11 @@ export class GameEngine {
       this.audio.biomeCue();
     }
 
-    const tb = resolveAreaKey(this.environment, this.state === "playing" ? distMeters : 0).cfg;
+    const tb = resolveAreaKey(
+      this.environment,
+      this.state === "playing" ? distMeters : 0,
+      this.mangroveTime,
+    ).cfg;
     const bLerp = Math.min(1, dt * 1.5);
     U.uHorizon.value.lerp(tb.horizon, bLerp);
     U.uMid.value.lerp(tb.mid, bLerp);
@@ -5134,15 +5233,64 @@ export class GameEngine {
     U.uSunColor.value.lerp(tb.sunColor, bLerp);
     U.uSunGlare.value = lerp(U.uSunGlare.value, tb.sunGlare * this.sunGlareMult, bLerp);
     U.uStarBoost.value = lerp(U.uStarBoost.value, tb.starBoost, bLerp);
+    U.uMoonWeight.value = lerp(U.uMoonWeight.value, isMangrove ? (tb.moonWeight ?? 1.0) : 0.0, bLerp);
+    U.uStarVis.value = lerp(U.uStarVis.value, isMangrove ? (tb.starVis ?? 1.0) : 1.0, bLerp);
     this.uDeepColor.lerp(tb.deep, bLerp);
     this.uScatterColor.lerp(tb.scatter, bLerp);
+
+    if (isMangrove) {
+      this.tmpHemiSky.copy(tb.hemiSky ?? this.hemi.color);
+      this.tmpHemiGround.copy(tb.hemiGround ?? this.hemi.groundColor);
+      this.targetLightDir.copy(tb.lightDir ?? moonDir());
+    } else if (isCanal) {
+      this.tmpHemiSky.set("#9db6e6");
+      this.tmpHemiGround.set("#6a5a4a");
+      this.targetLightDir.set(60, 38, -30).normalize();
+    } else {
+      this.tmpHemiSky.set("#8fa9bd");
+      this.tmpHemiGround.set("#1a2a30");
+      this.targetLightDir.copy(sunDir());
+    }
+    this.hemi.color.lerp(this.tmpHemiSky, bLerp);
+    this.hemi.groundColor.lerp(this.tmpHemiGround, bLerp);
+    this.sun.color.lerp(tb.sunColor, bLerp);
+    this.curLightDir.lerp(this.targetLightDir, bLerp).normalize();
+    this.sun.position.copy(this.curLightDir).multiplyScalar(200);
+    if (isMangrove) {
+      U.uSunDir.value.copy(this.curLightDir);
+      U.uMoonDir.value.copy(this.curLightDir);
+    } else {
+      U.uSunDir.value.lerp(sunDir(), bLerp).normalize();
+      U.uMoonDir.value.lerp(moonDir(), bLerp).normalize();
+    }
+
+    this.renderer.toneMappingExposure = lerp(
+      this.renderer.toneMappingExposure,
+      isMangrove ? (tb.exposure ?? 1.15) : 1.04,
+      bLerp,
+    );
+    this.uLanternScale = lerp(this.uLanternScale, isMangrove ? (tb.lanternScale ?? 1.0) : 1.0, bLerp);
+    if (this.fMat) {
+      this.fMat.uniforms.uK.value = lerp(
+        this.fMat.uniforms.uK.value,
+        isMangrove ? (tb.fireflyK ?? 1.0) : 0.0,
+        bLerp,
+      );
+    }
+    if (this.mBioMat) {
+      this.mBioMat.emissiveIntensity = lerp(
+        this.mBioMat.emissiveIntensity,
+        isMangrove ? (tb.bioIntensity ?? 0.95) : 0.95,
+        bLerp,
+      );
+    }
 
     const baseFog = tb.fogDensity + this.storm * 0.004;
     this.uFogDensity.value = lerp(this.uFogDensity.value, baseFog, bLerp);
     this.fog.density = this.uFogDensity.value;
     this.fog.color.lerp(tb.fogColor, bLerp).lerp(C.fogStorm, this.storm * 0.9);
-    this.hemi.intensity = tb.hemiInt * (1.0 - this.storm * 0.5) + this.flash * 2.2;
-    this.sun.intensity = tb.sunInt * (1.0 - this.storm * 0.88);
+    this.hemi.intensity = lerp(this.hemi.intensity, tb.hemiInt, bLerp) * (1.0 - this.storm * 0.5) + this.flash * 2.2;
+    this.sun.intensity = lerp(this.sun.intensity, tb.sunInt, bLerp) * (1.0 - this.storm * 0.88);
 
     // ---------- lighthouse havens (sea mode every 200m) ----------
     const nextMilestoneM = Math.floor(distMeters / 200 + 1) * 200;
@@ -5441,9 +5589,10 @@ export class GameEngine {
       this.lanternFade *
       (1 + Math.sin(this.t * 9.3) * 0.06 + Math.sin(this.t * 23.7) * 0.04) *
       (1 + this.lanternPulse * 0.8);
-    this.lanternLight.intensity = (isMangrove ? 54 : isCanal ? 48 : 42) * lampLevel;
-    this.lanternLight.distance = isMangrove ? 44 : isCanal ? 40 : 36;
-    this.lanternGlass.emissiveIntensity = (isMangrove ? 5.2 : isCanal ? 4.8 : 4.4) * lampLevel;
+    const lScale = isMangrove ? this.uLanternScale : 1.0;
+    this.lanternLight.intensity = (isMangrove ? 54 * lScale : isCanal ? 48 : 42) * lampLevel;
+    this.lanternLight.distance = isMangrove ? lerp(20, 44, lScale) : isCanal ? 40 : 36;
+    this.lanternGlass.emissiveIntensity = (isMangrove ? lerp(1.8, 5.2, lScale) : isCanal ? 4.8 : 4.4) * lampLevel;
     if (this.flameMesh) {
       const fl = 0.84 + Math.sin(this.t * 13.7) * 0.15 + Math.sin(this.t * 29.3) * 0.07;
       this.flameMesh.scale.set(1, fl * lampLevel, 1);
@@ -5453,8 +5602,11 @@ export class GameEngine {
       this.pennant.rotation.y = Math.sin(this.t * 2.6) * 0.34 + this.windX * 0.012;
       this.pennant.rotation.z = Math.sin(this.t * 4.1) * 0.09;
     }
-    this.lanternHalo.scale.setScalar(3.3 * (0.45 + 0.55 * lampLevel));
-    (this.lanternHalo.material as THREE.SpriteMaterial).opacity = Math.min(1, 0.82 * lampLevel);
+    this.lanternHalo.scale.setScalar((isMangrove ? lerp(1.5, 3.3, lScale) : 3.3) * (0.45 + 0.55 * lampLevel));
+    (this.lanternHalo.material as THREE.SpriteMaterial).opacity = Math.min(
+      1,
+      (isMangrove ? lerp(0.32, 0.82, lScale) : 0.82) * lampLevel,
+    );
     this.hullFlash = Math.max(0, this.hullFlash - dt * 3);
     this.hullMat.emissive.setRGB(this.hullFlash * 0.5, this.hullFlash * 0.12, this.hullFlash * 0.04);
 
@@ -6234,7 +6386,7 @@ export class GameEngine {
       this.tmpV.x,
       this.tmpV.y,
       this.tmpV.z,
-      (isMangrove ? 2.05 : isCanal ? 1.85 : 1.5) * lampLevel,
+      (isMangrove ? lerp(0.55, 2.05, this.uLanternScale) : isCanal ? 1.85 : 1.5) * lampLevel,
     );
     col[0].set(1.0, isMangrove ? 0.68 : isCanal ? 0.62 : 0.52, isMangrove ? 0.32 : isCanal ? 0.28 : 0.2);
     let n = 1;

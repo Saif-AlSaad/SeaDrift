@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 import { previewManager } from "../game/previewRenderer";
-import type { EnvironmentMode } from "../game/storage";
+import type { EnvironmentMode, MangroveTimeMode } from "../game/storage";
 
 interface EnvironmentPreviewProps {
   mode: EnvironmentMode;
   locked?: boolean;
+  mangroveTime?: MangroveTimeMode;
   className?: string;
 }
 
@@ -12,7 +13,12 @@ interface EnvironmentPreviewProps {
  * Real-time 3D WebGL miniature preview rendering either Sea Mode or Enchanted Mangrove
  * using the game's procedural 3D meshes, Fresnel water shader, and dynamic lighting.
  */
-export function EnvironmentPreview({ mode, locked = false, className = "" }: EnvironmentPreviewProps) {
+export function EnvironmentPreview({
+  mode,
+  locked = false,
+  mangroveTime = "cycle",
+  className = "",
+}: EnvironmentPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -36,13 +42,20 @@ export function EnvironmentPreview({ mode, locked = false, className = "" }: Env
     const obs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     obs?.observe(canvas);
 
-    previewManager.register(canvas, mode, locked);
+    previewManager.register(canvas, mode, locked, mangroveTime);
 
     return () => {
       obs?.disconnect();
       previewManager.unregister(canvas);
     };
   }, [mode, locked]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas) {
+      previewManager.setMangroveTime(canvas, mangroveTime);
+    }
+  }, [mangroveTime]);
 
   return (
     <canvas

@@ -24,10 +24,18 @@ import {
   unlockMangroveWithLights,
   type EnvironmentMode,
   type GameSettings,
+  type MangroveTimeMode,
   type QualitySetting,
   type ScoreEntry,
   type TouchControl,
 } from "./game/storage";
+
+const MANGROVE_TIME_OPTIONS: Array<{ id: MangroveTimeMode; short: string; label: string }> = [
+  { id: "cycle", short: "Cycle", label: "Dynamic Cycle" },
+  { id: "dawn", short: "Dawn", label: "Dawn Mist" },
+  { id: "golden", short: "Golden", label: "Golden Hour" },
+  { id: "moonlit", short: "Moonlit", label: "Moonlit" },
+];
 
 /* ------------------------------ inline icons ------------------------------ */
 
@@ -424,11 +432,11 @@ export default function App() {
   useEffect(() => {
     if (state !== "menu") return;
     if (menuView === "home") {
-      engineRef.current?.previewEnvironment("sea", false);
+      engineRef.current?.previewEnvironment("sea", false, settings.mangroveTime);
     } else {
-      engineRef.current?.previewEnvironment(previewMode, false);
+      engineRef.current?.previewEnvironment(previewMode, false, settings.mangroveTime);
     }
-  }, [state, menuView, previewMode]);
+  }, [state, menuView, previewMode, settings.mangroveTime]);
 
   useEffect(() => {
     const initial = loadSettings();
@@ -1253,6 +1261,7 @@ export default function App() {
                         <EnvironmentPreview
                           mode="mangrove"
                           locked={!mangroveUnlocked}
+                          mangroveTime={settings.mangroveTime}
                           className="h-full w-full"
                         />
                       </div>
@@ -1282,7 +1291,7 @@ export default function App() {
                       </div>
                       <div className="pointer-events-none absolute bottom-3.5 left-5 right-5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.16em] text-[#43E6C1]/85">
                         <span className="rounded-full border border-[#43E6C1]/25 bg-[#041b19]/75 px-2.5 py-0.5 backdrop-blur-xs">
-                          Midnight Canopy
+                          {MANGROVE_TIME_OPTIONS.find((o) => o.id === settings.mangroveTime)?.label ?? "Dynamic Cycle"}
                         </span>
                       </div>
                     </div>
@@ -1312,6 +1321,36 @@ export default function App() {
                             </span>
                           )}
                         </div>
+
+                        {mangroveUnlocked && (
+                          <div
+                            className="mt-3 flex items-center gap-1 rounded-xl border border-[#43E6C1]/18 bg-[#07191a]/85 p-1"
+                            role="group"
+                            aria-label="Mangrove time of day"
+                          >
+                            {MANGROVE_TIME_OPTIONS.map((opt) => {
+                              const active = settings.mangroveTime === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPreviewMode("mangrove");
+                                    updateSettings({ mangroveTime: opt.id });
+                                  }}
+                                  className={`flex-1 rounded-lg py-1.5 text-[10px] font-bold uppercase tracking-wider transition-all ${
+                                    active
+                                      ? "bg-[#43E6C1] text-[#031915] shadow-[0_0_12px_rgba(67,230,193,0.35)]"
+                                      : "text-foam/65 hover:text-foam"
+                                  }`}
+                                >
+                                  {opt.short}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         {!mangroveUnlocked && (
                           <div className="mt-3 space-y-2 rounded-2xl border border-foam/10 bg-ink/50 p-3.5">
@@ -2242,6 +2281,33 @@ export default function App() {
                           }`}
                         >
                           {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 4.5. Mangrove Time of Day */}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    {I.sun("h-4 w-4 text-[#43E6C1]/80")}
+                    <span>Mangrove time</span>
+                  </div>
+                  <div className="flex rounded-xl border border-[#1b2b33] bg-[#0c161c] p-1">
+                    {MANGROVE_TIME_OPTIONS.map((opt) => {
+                      const active = settings.mangroveTime === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateSettings({ mangroveTime: opt.id })}
+                          className={`rounded-lg px-2.5 py-1.5 text-xs transition-all duration-150 ${
+                            active
+                              ? "bg-[#43E6C1] font-bold text-[#031915] shadow-[0_0_12px_rgba(67,230,193,0.35)]"
+                              : "font-medium text-foam/60 hover:text-foam"
+                          }`}
+                        >
+                          {opt.short}
                         </button>
                       );
                     })}

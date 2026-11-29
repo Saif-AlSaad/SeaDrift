@@ -3,7 +3,7 @@
    canvases so desktop and Android WebViews never hit WebGL context limits. */
 import * as THREE from "three";
 import { addBoatDecor, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
-import type { EnvironmentMode } from "./storage";
+import type { EnvironmentMode, MangroveTimeMode } from "./storage";
 import {
   ISLAND_FRAG,
   ISLAND_VERT,
@@ -20,10 +20,11 @@ import {
   makeFernBushGeometry,
   makeMangroveArchGeometry,
   makeMangroveArchetype,
+  makeMangroveBankGeometry,
   makeMangroveBarkTexture,
   makeRootSnagGeometry,
   makeWaterLilyGeometry,
-} from "./mangrove";
+} from "./mangroveV2";
 import {
   CANAL_BLOCK_LENGTH,
   makeCanalBlock,
@@ -95,16 +96,18 @@ uniform vec3 uSunDir;
 uniform vec3 uMoonDir;
 uniform float uSunGlare;
 uniform float uMangrove;
+uniform float uMoonWeight;
 vec3 skyColor(vec3 d) {
   float y = max(d.y, 0.0);
   float s = max(dot(d, uSunDir), 0.0);
   float m = max(dot(d, uMoonDir), 0.0);
+  float mNight = uMangrove * uMoonWeight;
   float hz = 1.0 - smoothstep(0.0, 0.34, y);
   vec3 warm = mix(uHaze, uHorizon, pow(s, 1.8));
   vec3 col = mix(warm, uMid, smoothstep(0.0, 0.2, y));
   col = mix(col, uZenith, smoothstep(0.08, 0.62, y));
-  col += uSunColor * (pow(s, 9.0) * 0.24 * hz + pow(s, 68.0) * 0.40) * uSunGlare * (1.0 - uMangrove);
-  col += uSunColor * (pow(m, 14.0) * 0.18 + pow(m, 88.0) * 0.28) * uMangrove;
+  col += uSunColor * (pow(s, 9.0) * 0.24 * hz + pow(s, 68.0) * 0.40) * uSunGlare * (1.0 - mNight);
+  col += uSunColor * (pow(m, 14.0) * 0.18 + pow(m, 88.0) * 0.28) * mNight;
   return col;
 }
 `;
@@ -804,7 +807,7 @@ function buildBoatShowcaseScene(level: BoatLevel, glowTex: THREE.Texture) {
 interface PreviewSceneRig {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  update: (t: number, locked: boolean, yawOffset?: number) => void;
+  update: (t: number, locked: boolean, yawOffset?: number, mangroveTime?: MangroveTimeMode) => void;
 }
 
 function createSkyAndWater(
@@ -840,6 +843,8 @@ function createSkyAndWater(
     uMoonDir: { value: opts.moonDir },
     uSunGlare: { value: opts.sunGlare },
     uMangrove: { value: opts.mangrove },
+    uMoonWeight: { value: opts.mangrove },
+    uStarVis: { value: 1.0 },
     uDeep: { value: opts.deep },
     uScatter: { value: opts.scatter },
     uFogDensity: { value: opts.fogDensity },
@@ -863,6 +868,7 @@ function createSkyAndWater(
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform float uStarVis;
       varying vec3 vDir;
       ${PREVIEW_GLSL_SKY}
       ${PREVIEW_GLSL_NOISE}
@@ -871,9 +877,10 @@ function createSkyAndWater(
         vec3 col = skyColor(d);
         float s = max(dot(d, uSunDir), 0.0);
         float md = max(dot(d, uMoonDir), 0.0);
+        float mNight = uMangrove * uMoonWeight;
 
         // Stars
-        float starMask = smoothstep(0.12, 0.72, d.y) * mix(0.85, 0.45, uMangrove);
+        float starMask = smoothstep(0.12, 0.72, d.y) * mix(0.85, 0.45, uMangrove) * uStarVis;
         if (starMask > 0.01) {
           vec2 sp = d.xz / (d.y + 0.35) * 48.0;
           vec2 cell = floor(sp);
@@ -884,9 +891,9 @@ function createSkyAndWater(
           col += vec3(0.82, 0.92, 1.0) * step(0.90 + uMangrove * 0.03, h) * smoothstep(0.11, 0.0, dd) * tw * starMask * 1.15;
         }
 
-        // Warm dusk sun disk / midnight silver-teal moon disk
-        col += uSunColor * smoothstep(0.9987, 0.9995, s) * 2.2 * uSunGlare * (1.0 - uMangrove);
-        col += uSunColor * smoothstep(0.9985, 0.99935, md) * 1.75 * uMangrove;
+        // Warm sun disk / midnight silver-teal moon disk
+        col += uSunColor * smoothstep(0.9987, 0.9995, s) * 2.2 * uSunGlare * (1.0 - mNight);
+        col += uSunColor * smoothstep(0.9985, 0.99935, md) * 1.75 * mNight;
 
         // Backlit procedural FBM cloud decks
         float cm = smoothstep(-0.01, 0.11, d.y);
@@ -895,8 +902,10 @@ function createSkyAndWater(
           float c = fbm(cp) * 0.78 + fbm(cp * 2.8 + 11.0) * 0.22;
           float dens = smoothstep(0.49, 0.77, c) * cm;
           float thin = 1.0 - smoothstep(0.49, 0.88, c);
-          float lit = mix(pow(s, 4.0) * uSunGlare, pow(md, 5.0) * 0.85, uMangrove);
-          vec3 cDark = mix(vec3(0.08, 0.068, 0.095), vec3(0.012, 0.025, 0.032), uMangrove);
+          float lit = mix(pow(s, 4.0) * uSunGlare, pow(md, 5.0) * 0.85, mNight);
+          vec3 mDayCloud = mix(uHaze * 0.58, vec3(0.08, 0.068, 0.095), 0.35);
+          vec3 mCloudDark = mix(mDayCloud, vec3(0.012, 0.025, 0.032), uMoonWeight);
+          vec3 cDark = mix(vec3(0.08, 0.068, 0.095), mCloudDark, uMangrove);
           vec3 cLit = mix(uHorizon * 0.78, uSunColor * 1.18, lit);
           vec3 cc = mix(cDark, cLit, thin * (0.28 + 0.72 * lit));
           col = mix(col, cc, dens * mix(0.9, 0.72, uMangrove));
@@ -908,7 +917,9 @@ function createSkyAndWater(
           float crown = 0.06 + 0.075 * vnoise(vec2(az * 9.0 + 3.0, 2.1)) + 0.035 * vnoise(vec2(az * 24.0, 7.4));
           float bankWall = smoothstep(0.14, 0.56, abs(d.x)) * 0.09;
           float mask = (1.0 - smoothstep(crown + bankWall - 0.018, crown + bankWall + 0.012, d.y)) * smoothstep(-0.04, 0.015, d.y);
-          col = mix(col, vec3(0.014, 0.038, 0.035), mask * 0.92);
+          vec3 daySil = mix(uHaze * 0.56, vec3(0.055, 0.11, 0.095), 0.38);
+          vec3 silCol = mix(daySil, vec3(0.014, 0.038, 0.035), uMoonWeight);
+          col = mix(col, silCol, mask * mix(0.68, 0.92, uMoonWeight));
         }
 
         gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -983,26 +994,27 @@ function createSkyAndWater(
         vec3 refl = skyColor(normalize(vec3(R.x, abs(R.y) + 0.03, R.z)));
 
         float sunFace = pow(max(dot(-V, uSunDir), 0.0), 2.0);
+        float mNight = uMangrove * uMoonWeight;
         float crest = clamp(h0 / max(uAmp, 0.35) * 0.6 + 0.45, 0.0, 1.0);
-        vec3 body = uDeep + uScatter * (0.12 + 0.30 * sunFace * (1.0 - uMangrove)) * crest;
+        vec3 body = uDeep + uScatter * (0.12 + 0.30 * sunFace * (1.0 - mNight)) * crest;
 
         // Mangrove canopy overhang shadow + sunlit/moonlit center gap
         if (uMangrove > 0.01) {
           float channel = smoothstep(14.0, 2.5, abs(p.x));
           float dapple = smoothstep(0.30, 0.78, vnoise(p * 0.09 + vec2(0.0, 1.1)));
           float mask = mix(0.32, 1.0, channel * dapple);
-          body = mix(body, body * (0.55 + 0.65 * mask) + uScatter * 0.14 * mask, uMangrove);
-          refl *= mix(1.0, 0.42 + 0.58 * channel, uMangrove);
+          body = mix(body, body * mix(0.76 + 0.34 * mask, 0.55 + 0.65 * mask, uMoonWeight) + uScatter * 0.14 * mask, uMangrove);
+          refl *= mix(1.0, mix(0.74, 0.42, uMoonWeight) + mix(0.26, 0.58, uMoonWeight) * channel, uMangrove);
         }
 
         vec3 col = mix(body, refl, F);
 
         // Specular sun / moon shimmer column
         float sd = max(dot(R, uSunDir), 0.0);
-        col += uSunColor * pow(sd, mix(90.0, 560.0, fFine)) * mix(1.0, 4.2, fFine) * uSunGlare * (1.0 - uMangrove);
+        col += uSunColor * pow(sd, mix(90.0, 560.0, fFine)) * mix(1.0, 4.2, fFine) * uSunGlare * (1.0 - mNight);
         float md = max(dot(R, uMoonDir), 0.0);
         float mChan = smoothstep(16.0, 2.0, abs(p.x));
-        col += uSunColor * pow(md, mix(55.0, 250.0, fFine)) * mix(0.45, 1.7, fFine) * uMangrove * (0.35 + 0.65 * mChan);
+        col += uSunColor * pow(md, mix(55.0, 250.0, fFine)) * mix(0.45, 1.7, fFine) * mNight * (0.35 + 0.65 * mChan);
 
         // Lantern, wisp, and bioluminescent light reflections on ripples
         vec3 glowDiff = vec3(0.0);
@@ -1278,9 +1290,23 @@ function buildMangrovePreviewScene(
   });
   const canopyMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.72,
+    roughness: 0.55,
     metalness: 0.04,
   });
+
+  // Shoreline mud banks grounding preview mangrove roots
+  const bankGeo = makeMangroveBankGeometry(7.7, 48);
+  const bankMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  for (const side of [-1, 1] as const) {
+    const bm = new THREE.Mesh(bankGeo, bankMat);
+    bm.rotation.y = side < 0 ? Math.PI : 0;
+    bm.position.set(side * 6.4, 0, -16);
+    scene.add(bm);
+  }
 
   // Left & Right Bank Mangrove Trees framing the canal
   const archetypes = [
@@ -1478,7 +1504,7 @@ function buildMangrovePreviewScene(
   fGeo.setAttribute("position", new THREE.BufferAttribute(fPos, 3));
   fGeo.setAttribute("aSeed", new THREE.BufferAttribute(fSeed, 3));
   const fMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: sharedUniforms.uTime },
+    uniforms: { uTime: sharedUniforms.uTime, uK: { value: 1.0 } },
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -1495,11 +1521,12 @@ function buildMangrovePreviewScene(
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform float uK;
       varying float vAlpha;
       void main() {
         float d = length(gl_PointCoord - 0.5) * 2.0;
         float glow = exp(-d * d * 4.5);
-        gl_FragColor = vec4(vec3(0.84, 0.96, 0.58) * glow * 1.4, glow * vAlpha);
+        gl_FragColor = vec4(vec3(0.84, 0.96, 0.58) * glow * 1.4, glow * vAlpha * uK);
       }
     `,
   });
@@ -1512,11 +1539,125 @@ function buildMangrovePreviewScene(
   glowPos[1].set(bioSpots[0].x, 0.5, bioSpots[0].z, 1.35);
   glowPos[2].set(bioSpots[1].x, 0.5, bioSpots[1].z, 1.35);
 
+  const looks = {
+    dawn: {
+      horizon: new THREE.Color("#f0c9a0"),
+      mid: new THREE.Color("#7d9cab"),
+      zenith: new THREE.Color("#3f6e8a"),
+      haze: new THREE.Color("#d6bfa0"),
+      fog: new THREE.Color("#b9b4a2"),
+      fogD: 0.0075,
+      deep: new THREE.Color("#0d3a3c"),
+      scatter: new THREE.Color("#20766e"),
+      hs: new THREE.Color("#a8c4cc"),
+      hg: new THREE.Color("#4a5a46"),
+      hi: 1.15,
+      sc: new THREE.Color("#ffd9a8"),
+      si: 2.4,
+      dir: new THREE.Vector3(60, 22, -30).normalize(),
+      glare: 0.55,
+      moonW: 0.0,
+      starV: 0.0,
+      fly: 0.15,
+      lan: 0.24,
+      rayOp: 0.04,
+      mistOp: 0.16,
+      mistCol: new THREE.Color("#d6bfa0"),
+      bioMult: 0.38,
+    },
+    golden: {
+      horizon: new THREE.Color("#ffb06a"),
+      mid: new THREE.Color("#8e7b7e"),
+      zenith: new THREE.Color("#2f5a90"),
+      haze: new THREE.Color("#e29f66"),
+      fog: new THREE.Color("#c98f62"),
+      fogD: 0.0062,
+      deep: new THREE.Color("#0b3640"),
+      scatter: new THREE.Color("#237e7a"),
+      hs: new THREE.Color("#a8b8d8"),
+      hg: new THREE.Color("#5a4a30"),
+      hi: 1.1,
+      sc: new THREE.Color("#ffc890"),
+      si: 2.9,
+      dir: new THREE.Vector3(-70, 24, -50).normalize(),
+      glare: 0.85,
+      moonW: 0.0,
+      starV: 0.0,
+      fly: 0.05,
+      lan: 0.18,
+      rayOp: 0.065,
+      mistOp: 0.1,
+      mistCol: new THREE.Color("#e29f66"),
+      bioMult: 0.28,
+    },
+    moonlit: {
+      horizon: new THREE.Color("#143a40"),
+      mid: new THREE.Color("#0a2029"),
+      zenith: new THREE.Color("#030a14"),
+      haze: new THREE.Color("#102f35"),
+      fog: new THREE.Color("#0e2a2e"),
+      fogD: 0.0085,
+      deep: new THREE.Color("#04161a"),
+      scatter: new THREE.Color("#155d55"),
+      hs: new THREE.Color("#5f9a9a"),
+      hg: new THREE.Color("#14201a"),
+      hi: 0.9,
+      sc: new THREE.Color("#9fc4ff"),
+      si: 1.2,
+      dir: new THREE.Vector3(-30, 40, -50).normalize(),
+      glare: 0.35,
+      moonW: 1.0,
+      starV: 1.0,
+      fly: 1.0,
+      lan: 1.0,
+      rayOp: 0.055,
+      mistOp: 0.14,
+      mistCol: new THREE.Color("#286668"),
+      bioMult: 1.0,
+    },
+  };
+  let lastT = 0;
+
   return {
     scene,
     camera,
-    update: (t: number, locked: boolean) => {
+    update: (t: number, locked: boolean, _yawOffset = 0, mangroveTime: MangroveTimeMode = "cycle") => {
       sharedUniforms.uTime.value = t;
+      const dt = Math.min(0.1, Math.max(0.016, t - lastT));
+      lastT = t;
+
+      const phaseKey: "dawn" | "golden" | "moonlit" =
+        mangroveTime === "cycle"
+          ? ((["dawn", "golden", "moonlit"] as const)[Math.floor(t / 5) % 3])
+          : mangroveTime;
+      const k = looks[phaseKey];
+      const a = 1 - Math.exp(-dt * 2.2);
+
+      sharedUniforms.uHorizon.value.lerp(k.horizon, a);
+      sharedUniforms.uMid.value.lerp(k.mid, a);
+      sharedUniforms.uZenith.value.lerp(k.zenith, a);
+      sharedUniforms.uHaze.value.lerp(k.haze, a);
+      sharedUniforms.uSunColor.value.lerp(k.sc, a);
+      sharedUniforms.uDeep.value.lerp(k.deep, a);
+      sharedUniforms.uScatter.value.lerp(k.scatter, a);
+      sharedUniforms.uSunDir.value.lerp(k.dir, a).normalize();
+      sharedUniforms.uMoonDir.value.lerp(k.dir, a).normalize();
+      sharedUniforms.uSunGlare.value += (k.glare - sharedUniforms.uSunGlare.value) * a;
+      sharedUniforms.uMoonWeight.value += (k.moonW - sharedUniforms.uMoonWeight.value) * a;
+      sharedUniforms.uStarVis.value += (k.starV - sharedUniforms.uStarVis.value) * a;
+      sharedUniforms.uFogDensity.value += (k.fogD - sharedUniforms.uFogDensity.value) * a;
+
+      hemi.color.lerp(k.hs, a);
+      hemi.groundColor.lerp(k.hg, a);
+      hemi.intensity += (k.hi - hemi.intensity) * a;
+      moonLight.color.lerp(k.sc, a);
+      moonLight.intensity += (k.si - moonLight.intensity) * a;
+      moonLight.position.copy(sharedUniforms.uSunDir.value).multiplyScalar(90);
+      rayMat.color.lerp(k.sc, a);
+      rayMat.opacity += (k.rayOp - rayMat.opacity) * a;
+      mistMat.color.lerp(k.mistCol, a);
+      mistMat.opacity += (k.mistOp - mistMat.opacity) * a;
+      fMat.uniforms.uK.value += (k.fly - fMat.uniforms.uK.value) * a;
 
       // Smooth floating canoe POV down the arched river
       camera.position.set(
@@ -1534,18 +1675,20 @@ function buildMangrovePreviewScene(
       boat.group.rotation.z = Math.sin(t * 1.2) * 0.035;
 
       const dim = locked ? 0.76 : 1.0;
+      const lanScale = k.lan * dim;
       const flicker = 1 + 0.08 * Math.sin(t * 10.5) + 0.04 * Math.sin(t * 21.4);
-      boat.lanternLight.intensity = 38 * flicker * dim;
-      boat.lanternHalo.scale.setScalar(3.2 * flicker);
+      boat.lanternLight.intensity = 38 * flicker * lanScale;
+      boat.lanternHalo.scale.setScalar((1.6 + 1.6 * k.lan) * flicker);
       boat.lanternPivot.rotation.z = Math.sin(t * 1.8) * 0.06;
 
-      updateLanternGlowUniform(boat, glowPos[0], 2.2 * flicker * dim);
+      updateLanternGlowUniform(boat, glowPos[0], 2.2 * flicker * (0.45 + 0.55 * lanScale));
 
       // Bioluminescence pulse
       const pulse = 0.8 + 0.25 * Math.sin(t * 1.9);
-      bioMat.emissiveIntensity = (locked ? 0.88 : 1.25) * pulse;
+      const bioMult = k.bioMult * (locked ? 0.72 : 1.0);
+      bioMat.emissiveIntensity = 1.25 * pulse * bioMult;
       for (let i = 0; i < bioLights.length; i++) {
-        bioLights[i].intensity = (locked ? 6.2 : 9.0) * pulse;
+        bioLights[i].intensity = 9.0 * pulse * bioMult;
       }
 
       // Update drifting firefly coordinates
@@ -1685,6 +1828,7 @@ interface TargetEntry {
   level: BoatLevel;
   locked: boolean;
   yawOffset: number;
+  mangroveTime: MangroveTimeMode;
 }
 
 class PreviewManager {
@@ -1736,8 +1880,13 @@ class PreviewManager {
     }
   }
 
-  register(canvas: HTMLCanvasElement, mode: EnvironmentMode, locked: boolean) {
-    this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0 });
+  register(
+    canvas: HTMLCanvasElement,
+    mode: EnvironmentMode,
+    locked: boolean,
+    mangroveTime: MangroveTimeMode = "cycle",
+  ) {
+    this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0, mangroveTime });
     if (!this.raf && this.ensureInit()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
@@ -1745,11 +1894,16 @@ class PreviewManager {
   }
 
   registerBoat(canvas: HTMLCanvasElement, level: BoatLevel, locked: boolean, yawOffset = 0) {
-    this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset });
+    this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset, mangroveTime: "cycle" });
     if (!this.raf && this.ensureInit()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
     }
+  }
+
+  setMangroveTime(canvas: HTMLCanvasElement, mangroveTime: MangroveTimeMode) {
+    const entry = this.targets.get(canvas);
+    if (entry) entry.mangroveTime = mangroveTime;
   }
 
   setBoatYaw(canvas: HTMLCanvasElement, yawOffset: number) {
@@ -1783,7 +1937,7 @@ class PreviewManager {
     const renderer = this.renderer;
 
     for (const entry of this.targets.values()) {
-      const { canvas, kind, mode, level, locked, yawOffset } = entry;
+      const { canvas, kind, mode, level, locked, yawOffset, mangroveTime } = entry;
       const w = canvas.width;
       const h = canvas.height;
       if (w < 4 || h < 4) continue;
@@ -1810,7 +1964,7 @@ class PreviewManager {
         rig.camera.updateProjectionMatrix();
       }
 
-      rig.update(t, locked, yawOffset);
+      rig.update(t, locked, yawOffset, mangroveTime);
       renderer.render(rig.scene, rig.camera);
       ctx.drawImage(renderer.domElement, 0, 0, w, h);
     }
