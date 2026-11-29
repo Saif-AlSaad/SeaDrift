@@ -1421,7 +1421,7 @@ export class GameEngine {
     this.rockTimer = 2.6 / mult;
     this.mineTimer = BASE_TUNING.mineUnlock / mult;
     this.logTimer = BASE_TUNING.logUnlock;
-    this.waveTimer = BASE_TUNING.waveUnlock;
+    this.waveTimer = this.environment === "sea" ? BASE_TUNING.waveUnlock : 4.5;
     this.whirlTimer = BASE_TUNING.whirlUnlock;
     this.jellyTimer = 15 + Math.random() * 6;
     this.mTrunkTimer = 10 / mult;
@@ -4351,20 +4351,37 @@ export class GameEngine {
   private spawnRogueWave(d: number) {
     const rw = this.waves.find((q) => !q.active);
     if (!rw) return;
+    const isSea = this.environment === "sea";
+    const isCanal = this.environment === "canal";
+    const isMangrove = this.environment === "mangrove";
     const side = Math.random() < 0.5 ? -1 : 1;
     rw.active = true;
     rw.hit = false;
     rw.passed = false;
-    rw.halfW = 4.9 + d * 1.1;
-    rw.crest.scale.set(rw.halfW / 5.1, 0.9 + d * 0.3, 1);
-    rw.x = clamp(this.boat.position.x + (Math.random() - 0.5) * 14, -STEER_RANGE + 3, STEER_RANGE - 3);
+    rw.halfW = isSea ? 4.9 + d * 1.1 : 4.2 + d * 0.75;
+    rw.crest.scale.set(rw.halfW / 5.1, (isSea ? 0.9 : 0.95) + d * 0.3, 1);
+    const maxCenter = isSea ? STEER_RANGE - 3 : STEER_RANGE - rw.halfW - 0.6;
+    let wx = clamp(this.boat.position.x + (Math.random() - 0.5) * 14, -maxCenter, maxCenter);
+    if (isMangrove) {
+      const zAhead = this.boat.position.z - 122;
+      for (const fk of this.forkIslets) {
+        if (fk.active && Math.abs(fk.z - zAhead) < 20 && Math.abs(fk.x - wx) < rw.halfW + fk.halfW) {
+          wx = clamp(fk.x >= 0 ? -maxCenter : maxCenter, -maxCenter, maxCenter);
+          break;
+        }
+      }
+    }
+    rw.x = wx;
     rw.z = this.boat.position.z - 122;
-    rw.vx = side * (1.2 + d * 1.4);
-    rw.vz = 6.5 + d * 3.5; // rolls toward the boat
+    rw.vx = side * (isSea ? 1.2 + d * 1.4 : 0.8 + d * 0.9);
+    rw.vz = isSea ? 6.5 + d * 3.5 : 6.0 + d * 3.0; // rolls toward the boat
     rw.group.visible = true;
     if (!this.waveAlertShown) {
       this.waveAlertShown = true;
-      this.cb.onAlert({ text: "Rogue breaker ahead", tone: "warn" });
+      this.cb.onAlert({
+        text: isCanal || isMangrove ? "Tsunami surge ahead" : "Rogue breaker ahead",
+        tone: "warn",
+      });
       this.audio.warn();
     }
   }
@@ -5672,11 +5689,12 @@ export class GameEngine {
           this.logTimer = lerp(6.8, 3.2, d) / (isCanal ? 1.15 : 1) + Math.random() * 2.2;
         }
       }
-      if (isSea && this.runTime > BASE_TUNING.waveUnlock) {
+      if ((isSea || isMangrove || isCanal) && this.runTime > BASE_TUNING.waveUnlock / (isSea ? 1 : mult)) {
         this.waveTimer -= dt;
         if (this.waveTimer <= 0) {
           this.spawnRogueWave(d);
-          this.waveTimer = lerp(11, 6.2, d) + Math.random() * 3.0;
+          this.waveTimer =
+            (isSea ? lerp(11, 6.2, d) : lerp(12.5, 7.2, d) / mult) + Math.random() * 3.0;
         }
       }
       if (isSea && this.runTime > BASE_TUNING.whirlUnlock) {
@@ -5873,7 +5891,8 @@ export class GameEngine {
       }
     }
 
-    // ---------- rogue breaker waves ----------
+    // ---------- rogue breaker / tsunami waves ----------
+    const waveWallLim = isCanal || isMangrove ? STEER_RANGE + 0.2 : STEER_RANGE + 2;
     for (const rw of this.waves) {
       if (!rw.active) continue;
       if (rw.z > behind + 8) {
@@ -5881,10 +5900,19 @@ export class GameEngine {
         rw.group.visible = false;
         continue;
       }
-      rw.x = clamp(rw.x + rw.vx * dt, -STEER_RANGE - 2, STEER_RANGE + 2);
+      const maxX = isCanal || isMangrove ? Math.max(2, waveWallLim - rw.halfW * 0.55) : waveWallLim;
+      rw.x += rw.vx * dt;
+      if (rw.x > maxX) {
+        rw.x = maxX;
+        if (isCanal || isMangrove) rw.vx = -Math.abs(rw.vx);
+      } else if (rw.x < -maxX) {
+        rw.x = -maxX;
+        if (isCanal || isMangrove) rw.vx = Math.abs(rw.vx);
+      }
       rw.z += rw.vz * dt;
       const wy = this.surf(rw.x, rw.z);
       rw.group.position.set(rw.x, wy - 0.15, rw.z);
+      rw.foamMat.color.setRGB(0.85, 0.92, 0.94).lerp(tb.sunColor, 0.22);
       rw.foamMat.opacity = 0.72 + Math.sin(this.t * 6 + rw.x) * 0.16;
       if (Math.random() < 0.75) {
         const px = rw.x + (Math.random() * 2 - 1) * rw.halfW;
