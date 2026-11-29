@@ -1421,8 +1421,8 @@ export class GameEngine {
     this.rockTimer = 2.6 / mult;
     this.mineTimer = BASE_TUNING.mineUnlock / mult;
     this.logTimer = BASE_TUNING.logUnlock;
-    this.waveTimer = this.environment === "sea" ? BASE_TUNING.waveUnlock : 4.5;
-    this.whirlTimer = BASE_TUNING.whirlUnlock;
+    this.waveTimer = BASE_TUNING.waveUnlock;
+    this.whirlTimer = this.environment === "sea" ? BASE_TUNING.whirlUnlock : 5.0;
     this.jellyTimer = 15 + Math.random() * 6;
     this.mTrunkTimer = 10 / mult;
     this.mGatorTimer = 16 / mult;
@@ -4351,37 +4351,20 @@ export class GameEngine {
   private spawnRogueWave(d: number) {
     const rw = this.waves.find((q) => !q.active);
     if (!rw) return;
-    const isSea = this.environment === "sea";
-    const isCanal = this.environment === "canal";
-    const isMangrove = this.environment === "mangrove";
     const side = Math.random() < 0.5 ? -1 : 1;
     rw.active = true;
     rw.hit = false;
     rw.passed = false;
-    rw.halfW = isSea ? 4.9 + d * 1.1 : 4.2 + d * 0.75;
-    rw.crest.scale.set(rw.halfW / 5.1, (isSea ? 0.9 : 0.95) + d * 0.3, 1);
-    const maxCenter = isSea ? STEER_RANGE - 3 : STEER_RANGE - rw.halfW - 0.6;
-    let wx = clamp(this.boat.position.x + (Math.random() - 0.5) * 14, -maxCenter, maxCenter);
-    if (isMangrove) {
-      const zAhead = this.boat.position.z - 122;
-      for (const fk of this.forkIslets) {
-        if (fk.active && Math.abs(fk.z - zAhead) < 20 && Math.abs(fk.x - wx) < rw.halfW + fk.halfW) {
-          wx = clamp(fk.x >= 0 ? -maxCenter : maxCenter, -maxCenter, maxCenter);
-          break;
-        }
-      }
-    }
-    rw.x = wx;
+    rw.halfW = 4.9 + d * 1.1;
+    rw.crest.scale.set(rw.halfW / 5.1, 0.9 + d * 0.3, 1);
+    rw.x = clamp(this.boat.position.x + (Math.random() - 0.5) * 14, -STEER_RANGE + 3, STEER_RANGE - 3);
     rw.z = this.boat.position.z - 122;
-    rw.vx = side * (isSea ? 1.2 + d * 1.4 : 0.8 + d * 0.9);
-    rw.vz = isSea ? 6.5 + d * 3.5 : 6.0 + d * 3.0; // rolls toward the boat
+    rw.vx = side * (1.2 + d * 1.4);
+    rw.vz = 6.5 + d * 3.5; // rolls toward the boat
     rw.group.visible = true;
     if (!this.waveAlertShown) {
       this.waveAlertShown = true;
-      this.cb.onAlert({
-        text: isCanal || isMangrove ? "Tsunami surge ahead" : "Rogue breaker ahead",
-        tone: "warn",
-      });
+      this.cb.onAlert({ text: "Rogue breaker ahead", tone: "warn" });
       this.audio.warn();
     }
   }
@@ -4414,13 +4397,26 @@ export class GameEngine {
   private spawnWhirl(dist?: number) {
     const w = this.whirls.find((q) => !q.active);
     if (!w) return;
+    const isSea = this.environment === "sea";
+    const isMangrove = this.environment === "mangrove";
     const d = Math.min(1, this.runTime / 140);
     w.active = true;
     w.inCore = false;
     w.strength = 1;
-    w.r = 7.8 + Math.random() * 1.6 + d * 1.6;
-    w.x = (Math.random() * 2 - 1) * (STEER_RANGE - 5);
-    w.z = this.boat.position.z - (dist ?? 120 + Math.random() * 20);
+    w.r = isSea ? 7.8 + Math.random() * 1.6 + d * 1.6 : 6.2 + Math.random() * 1.1 + d * 1.1;
+    const maxX = isSea ? STEER_RANGE - 5 : STEER_RANGE - 5.5;
+    let wx = (Math.random() * 2 - 1) * maxX;
+    const wz = this.boat.position.z - (dist ?? 120 + Math.random() * 20);
+    if (isMangrove) {
+      for (const fk of this.forkIslets) {
+        if (fk.active && Math.abs(fk.z - wz) < 22 && Math.abs(fk.x - wx) < w.r + fk.halfW) {
+          wx = fk.x >= 0 ? -maxX : maxX;
+          break;
+        }
+      }
+    }
+    w.x = wx;
+    w.z = wz;
     // only 2 risk-reward teal wisps on the outer rim
     for (let i = 0; i < 2; i++) {
       const wisp = this.spawnWisp(w.x, w.z, true);
@@ -5689,19 +5685,19 @@ export class GameEngine {
           this.logTimer = lerp(6.8, 3.2, d) / (isCanal ? 1.15 : 1) + Math.random() * 2.2;
         }
       }
-      if ((isSea || isMangrove || isCanal) && this.runTime > BASE_TUNING.waveUnlock / (isSea ? 1 : mult)) {
+      if (isSea && this.runTime > BASE_TUNING.waveUnlock) {
         this.waveTimer -= dt;
         if (this.waveTimer <= 0) {
           this.spawnRogueWave(d);
-          this.waveTimer =
-            (isSea ? lerp(11, 6.2, d) : lerp(12.5, 7.2, d) / mult) + Math.random() * 3.0;
+          this.waveTimer = lerp(11, 6.2, d) + Math.random() * 3.0;
         }
       }
-      if (isSea && this.runTime > BASE_TUNING.whirlUnlock) {
+      if ((isSea || isMangrove || isCanal) && this.runTime > BASE_TUNING.whirlUnlock / (isSea ? 1 : mult)) {
         this.whirlTimer -= dt;
         if (this.whirlTimer <= 0) {
           this.spawnWhirl();
-          this.whirlTimer = lerp(20, 13, d) + Math.random() * 5;
+          this.whirlTimer =
+            (isSea ? lerp(20, 13, d) : lerp(21, 14, d) / mult) + Math.random() * 5;
         }
       }
       if (isMangrove) {
@@ -5891,8 +5887,7 @@ export class GameEngine {
       }
     }
 
-    // ---------- rogue breaker / tsunami waves ----------
-    const waveWallLim = isCanal || isMangrove ? STEER_RANGE + 0.2 : STEER_RANGE + 2;
+    // ---------- rogue breaker waves ----------
     for (const rw of this.waves) {
       if (!rw.active) continue;
       if (rw.z > behind + 8) {
@@ -5900,19 +5895,10 @@ export class GameEngine {
         rw.group.visible = false;
         continue;
       }
-      const maxX = isCanal || isMangrove ? Math.max(2, waveWallLim - rw.halfW * 0.55) : waveWallLim;
-      rw.x += rw.vx * dt;
-      if (rw.x > maxX) {
-        rw.x = maxX;
-        if (isCanal || isMangrove) rw.vx = -Math.abs(rw.vx);
-      } else if (rw.x < -maxX) {
-        rw.x = -maxX;
-        if (isCanal || isMangrove) rw.vx = Math.abs(rw.vx);
-      }
+      rw.x = clamp(rw.x + rw.vx * dt, -STEER_RANGE - 2, STEER_RANGE + 2);
       rw.z += rw.vz * dt;
       const wy = this.surf(rw.x, rw.z);
       rw.group.position.set(rw.x, wy - 0.15, rw.z);
-      rw.foamMat.color.setRGB(0.85, 0.92, 0.94).lerp(tb.sunColor, 0.22);
       rw.foamMat.opacity = 0.72 + Math.sin(this.t * 6 + rw.x) * 0.16;
       if (Math.random() < 0.75) {
         const px = rw.x + (Math.random() * 2 - 1) * rw.halfW;
