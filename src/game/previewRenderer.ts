@@ -30,6 +30,17 @@ import {
   makeCanalBlock,
   makeCanalMaterials,
 } from "./canal";
+import {
+  makeHillMaterial,
+  makeHillTerrainGeometry,
+  makeMountainRingGeometry,
+  makeMountainRingMaterial,
+} from "./seaHills";
+import {
+  makeCoralReefGroup,
+  makeFloatingLanternGroup,
+  makeSeaArchGroup,
+} from "./seaDesigns";
 
 const clamp = THREE.MathUtils.clamp;
 const smooth = THREE.MathUtils.smoothstep;
@@ -826,6 +837,8 @@ function createSkyAndWater(
     scatter: THREE.Color;
     fogDensity: number;
     amp: number;
+    skyRadius?: number;
+    waterHalf?: number;
   },
 ) {
   const glowPos = Array.from({ length: 6 }, () => new THREE.Vector4(0, -100, 0, 0));
@@ -928,7 +941,7 @@ function createSkyAndWater(
       }
     `,
   });
-  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(700, 32, 16), skyMat);
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(opts.skyRadius ?? 700, 32, 16), skyMat);
   skyMesh.renderOrder = -10;
   scene.add(skyMesh);
 
@@ -1043,7 +1056,7 @@ function createSkyAndWater(
     `,
   });
 
-  const water = new THREE.Mesh(makeWaterGrid(110, 420, 2.2), waterMat);
+  const water = new THREE.Mesh(makeWaterGrid(110, opts.waterHalf ?? 420, 2.3), waterMat);
   water.frustumCulled = false;
   scene.add(water);
 
@@ -1060,7 +1073,7 @@ function buildSeaPreviewScene(
   foamTex: THREE.Texture,
 ): PreviewSceneRig {
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(44, 2, 0.3, 900);
+  const camera = new THREE.PerspectiveCamera(44, 2, 0.3, 3400);
 
   const horizon = new THREE.Color("#e88448");
   const haze = new THREE.Color("#73848e");
@@ -1081,6 +1094,8 @@ function buildSeaPreviewScene(
     scatter: new THREE.Color("#1ea49c"),
     fogDensity: 0.0036,
     amp: 0.56,
+    skyRadius: 2600,
+    waterHalf: 1100,
   });
 
   // Dusk lighting
@@ -1151,6 +1166,52 @@ function buildSeaPreviewScene(
   lighthouse.beamPivot.rotation.y = -1.9;
   scene.add(lighthouse.group);
 
+  // Hill Bay surrounding forested hills & far mountain ring
+  const hillUniforms = {
+    uSunColor: { value: sunColor },
+    uHaze: { value: haze },
+    uHorizon: { value: horizon },
+    uStorm: { value: 0 },
+    uFlash: { value: 0 },
+  };
+  const hillMat = makeHillMaterial(hillUniforms);
+  const hillGeoL = makeHillTerrainGeometry(3.3, { quality: "low" });
+  const hillGeoR = makeHillTerrainGeometry(8.1, { quality: "low" });
+  const hillL = new THREE.Mesh(hillGeoL, hillMat);
+  hillL.scale.x = -1;
+  hillL.position.z = -310;
+  hillL.frustumCulled = false;
+  const hillR = new THREE.Mesh(hillGeoR, hillMat);
+  hillR.position.z = -310;
+  hillR.frustumCulled = false;
+  const ring = new THREE.Mesh(makeMountainRingGeometry(), makeMountainRingMaterial(hillUniforms));
+  ring.frustumCulled = false;
+  ring.renderOrder = -5;
+  scene.add(hillL, hillR, ring);
+
+  // Featured Sea landmarks in preview bay (Sea Arch framing horizon + Coral Reef shoal + Lanterns)
+  const arch = makeSeaArchGroup(3.1);
+  arch.scale.setScalar(1.65);
+  arch.position.set(-2, -0.35, -72);
+  scene.add(arch);
+
+  const reef = makeCoralReefGroup(6.4);
+  reef.position.set(-24, -0.2, -34);
+  reef.rotation.y = 0.6;
+  scene.add(reef);
+
+  const previewLanterns = [
+    { x: -13.5, z: -8.5, p: 0.4 },
+    { x: 14.2, z: -13.5, p: 1.9 },
+    { x: -15.5, z: -22.0, p: 3.1 },
+    { x: 15.0, z: -26.0, p: 4.5 },
+  ].map((spec) => {
+    const g = makeFloatingLanternGroup();
+    g.position.set(spec.x, 0, spec.z);
+    scene.add(g);
+    return { g, spec };
+  });
+
   // Floating Collectible Wisps casting water reflections
   const wispSpecs = [
     { x: -3.1, z: 0.8, col: new THREE.Color(1.0, 0.62, 0.24), ph: 0.5 },
@@ -1220,6 +1281,13 @@ function buildSeaPreviewScene(
 
       // Slow lighthouse beam sweep
       lighthouse.beamPivot.rotation.y = -2.2 + Math.sin(t * 0.32) * 0.55;
+      ring.position.set(camera.position.x, 0, camera.position.z);
+
+      for (const pl of previewLanterns) {
+        const ly = waveH(pl.spec.x, pl.spec.z, t) * 0.45 + Math.sin(t * 1.4 + pl.spec.p) * 0.05;
+        pl.g.position.y = ly;
+        pl.g.rotation.z = Math.sin(t * 1.1 + pl.spec.p) * 0.06;
+      }
 
       // Floating wisps
       for (let i = 0; i < wispNodes.length; i++) {

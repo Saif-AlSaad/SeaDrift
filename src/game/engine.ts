@@ -33,6 +33,23 @@ import {
   makeBellBuoyGroup,
 } from "./scenery";
 import {
+  HILL_PERIOD,
+  makeHillMaterial,
+  makeHillTerrainGeometry,
+  makeMountainRingGeometry,
+  makeMountainRingMaterial,
+} from "./seaHills";
+import {
+  makeCoralReefGroup,
+  makeCrystalSpiresGroup,
+  makeFloatingLanternGroup,
+  makeGhostGalleonGroup,
+  makeSeaArchGroup,
+  makeSunkenTempleGroup,
+  makeToriiGateGroup,
+  makeWhaleRibsGroup,
+} from "./seaDesigns";
+import {
   getMangroveCorridorParams,
   makeBioPlantGeometry,
   makeFallenTrunkGeometry,
@@ -889,7 +906,25 @@ export class GameEngine {
   private tmpHemiSky = new THREE.Color("#8fa9bd");
   private tmpHemiGround = new THREE.Color("#1a2a30");
 
-  // Biomes & Lighthouse Haven
+  // Biomes & Lighthouse Haven + Sea "Hill Bay" scenery
+  private seaGroup = new THREE.Group();
+  private seaHills: Array<{ mesh: THREE.Mesh; side: number; k: number }> = [];
+  private seaMountainRing?: THREE.Mesh;
+  private seaLandmarks: Array<{
+    kind: "arch" | "torii" | "reef" | "crystal" | "temple" | "ribs" | "galleon";
+    biome: "dusk" | "abyss" | "graveyard";
+    group: THREE.Group;
+    active: boolean;
+    x: number;
+    z: number;
+    scale: number;
+    yaw: number;
+    rockOnWater: boolean;
+  }> = [];
+  private seaNextLandmarkZ = -95;
+  private seaLanternMeshes: THREE.InstancedMesh[] = [];
+  private seaLanternData: Array<{ x: number; z: number; phase: number; sway: number }> = [];
+  private seaLanternDummy = new THREE.Object3D();
   private currentBiome = "dusk";
   private currentBiomeName = "Dusk Shallows";
   private lastBiomeAnnounced = "dusk";
@@ -1169,7 +1204,7 @@ export class GameEngine {
 
     this.fovBase = this.fovFor(w / h);
     this.viewH = h;
-    this.camera = new THREE.PerspectiveCamera(this.fovBase, w / h, 0.1, 2000);
+    this.camera = new THREE.PerspectiveCamera(this.fovBase, w / h, 0.1, 3400);
     this.camera.position.set(0, 7, 13);
 
     this.hemi = new THREE.HemisphereLight(0x8fa9bd, 0x1a2a30, 1.0);
@@ -1256,8 +1291,12 @@ export class GameEngine {
     const isMangrove = this.environment === "mangrove";
     const isCanal = this.environment === "canal";
     this.audio.setEnvironment(this.environment);
+    this.seaGroup.visible = isSea;
     for (const isle of this.islands) {
       isle.visible = isSea;
+    }
+    if (isSea && this.seaHills.length) {
+      this.resetSeaScenery(this.boat?.position.z ?? 0);
     }
     this.mangroveGroup.visible = isMangrove;
     if (isMangrove && this.mTrees.length) {
@@ -1469,7 +1508,9 @@ export class GameEngine {
     for (const isle of this.islands) isle.position.z += sz;
     this.resetFishPositions(0, 0);
     this.boat.position.set(0, this.boat.position.y, 0);
-    if (this.environment === "mangrove" && this.mTrees.length) {
+    if (this.environment === "sea" && this.seaHills.length) {
+      this.resetSeaScenery(0);
+    } else if (this.environment === "mangrove" && this.mTrees.length) {
       this.resetMangroveCorridor(0);
     } else if (this.environment === "canal" && this.canalSlots.length) {
       this.resetCanalCorridor(0);
@@ -1938,7 +1979,7 @@ export class GameEngine {
         }
       `,
     });
-    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), mat);
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(2600, 32, 16), mat);
     this.skyMesh.frustumCulled = false;
     this.skyMesh.renderOrder = -10;
     this.scene.add(this.skyMesh);
@@ -2140,7 +2181,7 @@ export class GameEngine {
       `,
     });
     this.waterMesh = new THREE.Mesh(
-      makeWaterGeometry(this.isMobile ? 120 : 180, 700, 2.2),
+      makeWaterGeometry(this.isMobile ? 120 : 180, 1200, 2.45),
       this.waterMat,
     );
     this.waterMesh.frustumCulled = false;
@@ -2226,9 +2267,92 @@ export class GameEngine {
       }
 
       this.islands.push(g);
-      this.scene.add(g);
+      this.seaGroup.add(g);
       this.recycleIsland(g, -180 - Math.random() * 320);
     }
+
+    // Hill Bay surrounding coastal hills (periodic 640m slabs, 2 per side)
+    const hillMat = makeHillMaterial(this.U);
+    const hillQ = this.isMobile ? "low" : "high";
+    const hillGeos = [
+      makeHillTerrainGeometry(3.3, { quality: hillQ }),
+      makeHillTerrainGeometry(8.1, { quality: hillQ }),
+    ];
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 2; k++) {
+        const mesh = new THREE.Mesh(hillGeos[side < 0 ? 0 : 1], hillMat);
+        mesh.scale.x = side;
+        mesh.frustumCulled = false;
+        this.seaGroup.add(mesh);
+        this.seaHills.push({ mesh, side, k });
+      }
+    }
+
+    // Three concentric far mountain rings following the camera x/z
+    this.seaMountainRing = new THREE.Mesh(
+      makeMountainRingGeometry(),
+      makeMountainRingMaterial(this.U),
+    );
+    this.seaMountainRing.frustumCulled = false;
+    this.seaMountainRing.renderOrder = -5;
+    this.seaGroup.add(this.seaMountainRing);
+
+    // Instanced drifting paper lanterns lining the outer sea corridor edges
+    const lanternProto = makeFloatingLanternGroup();
+    const lanternCount = this.isMobile ? 28 : 48;
+    for (let i = 0; i < lanternCount; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      this.seaLanternData.push({
+        x: side * (16.5 + Math.random() * 14.5),
+        z: 10 - (i / lanternCount) * 280,
+        phase: Math.random() * Math.PI * 2,
+        sway: 0.7 + Math.random() * 0.6,
+      });
+    }
+    lanternProto.children.forEach((child) => {
+      const m = child as THREE.Mesh;
+      const inst = new THREE.InstancedMesh(m.geometry, m.material, lanternCount);
+      inst.frustumCulled = false;
+      this.seaGroup.add(inst);
+      this.seaLanternMeshes.push(inst);
+    });
+
+    // All 8 iconic Sea landmarks (gates arch cleanly above |x| <= 15; shoals flank at |x| >= 23)
+    const registerLandmark = (
+      kind: "arch" | "torii" | "reef" | "crystal" | "temple" | "ribs" | "galleon",
+      biome: "dusk" | "abyss" | "graveyard",
+      group: THREE.Group,
+      scale: number,
+      rockOnWater = false,
+    ) => {
+      group.scale.setScalar(scale);
+      group.visible = false;
+      this.seaGroup.add(group);
+      this.seaLandmarks.push({
+        kind,
+        biome,
+        group,
+        active: false,
+        x: 0,
+        z: 0,
+        scale,
+        yaw: 0,
+        rockOnWater,
+      });
+    };
+    registerLandmark("arch", "dusk", makeSeaArchGroup(3.1), 1.85);
+    registerLandmark("torii", "dusk", makeToriiGateGroup(), 2.15);
+    registerLandmark("reef", "dusk", makeCoralReefGroup(6.4), 1.05);
+    registerLandmark("reef", "dusk", makeCoralReefGroup(11.2), 1.0);
+    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(9.7), 1.08);
+    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(4.4), 0.95);
+    registerLandmark("temple", "abyss", makeSunkenTempleGroup(5.3), 3.0);
+    registerLandmark("ribs", "graveyard", makeWhaleRibsGroup(2.6), 1.15);
+    registerLandmark("galleon", "graveyard", makeGhostGalleonGroup(4.4), 1.1, true);
+
+    this.seaGroup.visible = this.environment === "sea";
+    this.scene.add(this.seaGroup);
+    this.resetSeaScenery(0);
   }
 
   /* ================= build: boat ================= */
@@ -4727,17 +4851,165 @@ export class GameEngine {
 
   private recycleIsland(g: THREE.Group, z?: number) {
     const side = Math.random() < 0.5 ? -1 : 1;
-    const s = 34 + Math.random() * 40;
-    const sx = s * (0.95 + Math.random() * 0.5);
+    const s = 32 + Math.random() * 32;
+    const sx = s * (0.95 + Math.random() * 0.4);
     const sy = s * (0.58 + Math.random() * 0.42);
-    const sz = s * (0.95 + Math.random() * 0.5);
+    const sz = s * (0.95 + Math.random() * 0.4);
     g.scale.set(sx, sy, sz);
     g.position.set(
-      side * (85 + Math.random() * 155),
+      side * (76 + Math.random() * 48),
       -g.scale.y * 0.16,
       z ?? this.boat.position.z - (360 + Math.random() * 260),
     );
     g.rotation.y = Math.random() * Math.PI * 2;
+  }
+
+  private positionSeaLandmark(
+    lm: {
+      kind: "arch" | "torii" | "reef" | "crystal" | "temple" | "ribs" | "galleon";
+      biome: "dusk" | "abyss" | "graveyard";
+      group: THREE.Group;
+      active: boolean;
+      x: number;
+      z: number;
+      scale: number;
+      yaw: number;
+      rockOnWater: boolean;
+    },
+    z: number,
+    preferSide?: number,
+  ) {
+    const side = preferSide ?? (Math.random() < 0.5 ? -1 : 1);
+    lm.active = true;
+    lm.z = z;
+    switch (lm.kind) {
+      case "arch":
+      case "torii":
+        lm.x = 0;
+        lm.yaw = 0;
+        lm.group.position.set(0, -0.35, z);
+        lm.group.rotation.set(0, 0, 0);
+        break;
+      case "temple":
+        lm.x = 0;
+        lm.yaw = side < 0 ? Math.PI : 0;
+        lm.group.position.set(0, -0.3, z);
+        lm.group.rotation.set(0, lm.yaw, 0);
+        break;
+      case "reef":
+      case "crystal":
+        lm.x = side * (25 + Math.random() * 6);
+        lm.yaw = Math.random() * Math.PI * 2;
+        lm.group.position.set(lm.x, -0.25, z);
+        lm.group.rotation.set(0, lm.yaw, 0);
+        break;
+      case "ribs":
+        // Keep central skull rock outside STEER_RANGE (15) while framing the corridor
+        lm.x = side * (28 + Math.random() * 4);
+        lm.yaw = -side * 0.18;
+        lm.group.position.set(lm.x, -0.2, z);
+        lm.group.rotation.set(0, lm.yaw, 0);
+        break;
+      case "galleon":
+        lm.x = side * (23 + Math.random() * 5);
+        lm.yaw = side * 0.35 + (Math.random() - 0.5) * 0.25;
+        lm.group.position.set(lm.x, 0, z);
+        lm.group.rotation.set(0, lm.yaw, side * 0.16);
+        break;
+    }
+    lm.group.visible = true;
+  }
+
+  private pickSeaLandmark() {
+    const b = this.currentBiome;
+    const idle = this.seaLandmarks.filter((l) => !l.active);
+    if (!idle.length) return null;
+    const match = idle.filter((l) => l.biome === b);
+    const pool = match.length ? match : idle;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  private syncSeaHillSlabs(bz: number, snapFromBase: boolean) {
+    for (const h of this.seaHills) {
+      let z = snapFromBase ? h.k * HILL_PERIOD - 240 : h.mesh.position.z;
+      while (z - 320 > bz + 60) z -= HILL_PERIOD * 2;
+      while (z + 320 < bz - 1200) z += HILL_PERIOD * 2;
+      h.mesh.position.z = z;
+    }
+  }
+
+  private resetSeaScenery(baseZ: number) {
+    this.syncSeaHillSlabs(baseZ, true);
+    if (this.seaMountainRing) {
+      this.seaMountainRing.position.set(this.camera?.position.x ?? 0, 0, baseZ);
+    }
+    const n = this.seaLanternData.length;
+    for (let i = 0; i < n; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const d = this.seaLanternData[i];
+      d.x = side * (16.5 + Math.random() * 14.5);
+      d.z = baseZ + 10 - (i / Math.max(1, n)) * 280;
+    }
+    for (const lm of this.seaLandmarks) {
+      lm.active = false;
+      lm.group.visible = false;
+    }
+    // Seed 3 visible landmarks downrange for an atmospheric opening vista
+    const openings: Array<{ kind: "arch" | "reef" | "torii"; z: number; side: number }> = [
+      { kind: "arch", z: baseZ - 95, side: 1 },
+      { kind: "reef", z: baseZ - 195, side: -1 },
+      { kind: "torii", z: baseZ - 310, side: 1 },
+    ];
+    for (const op of openings) {
+      const lm = this.seaLandmarks.find((l) => !l.active && l.kind === op.kind);
+      if (lm) this.positionSeaLandmark(lm, op.z, op.side);
+    }
+    this.seaNextLandmarkZ = baseZ - 445;
+  }
+
+  private updateSeaScenery(bz: number, camPos: THREE.Vector3) {
+    this.syncSeaHillSlabs(bz, false);
+    if (this.seaMountainRing) {
+      this.seaMountainRing.position.set(camPos.x, 0, camPos.z);
+    }
+    for (const lm of this.seaLandmarks) {
+      if (!lm.active) continue;
+      if (lm.rockOnWater) {
+        lm.group.position.y = this.surf(lm.x, lm.z) * 0.35;
+        lm.group.rotation.x = Math.sin(this.t * 0.75 + lm.z) * 0.03;
+      }
+      if (lm.z > bz + 65) {
+        lm.active = false;
+        lm.group.visible = false;
+      }
+    }
+    while (this.seaNextLandmarkZ > bz - 420) {
+      const lm = this.pickSeaLandmark();
+      if (!lm) break;
+      this.positionSeaLandmark(lm, this.seaNextLandmarkZ);
+      this.seaNextLandmarkZ -= 125 + Math.random() * 45;
+    }
+    if (this.seaLanternMeshes.length) {
+      const dummy = this.seaLanternDummy;
+      for (let i = 0; i < this.seaLanternData.length; i++) {
+        const l = this.seaLanternData[i];
+        if (l.z > bz + 25) {
+          const side = i % 2 === 0 ? -1 : 1;
+          l.x = side * (16.5 + Math.random() * 14.5);
+          l.z = bz - 220 - Math.random() * 80;
+        }
+        const wh = this.surf(l.x, l.z) * 0.55;
+        dummy.position.set(l.x, wh + Math.sin(this.t * 1.3 * l.sway + l.phase) * 0.05, l.z);
+        dummy.rotation.set(
+          Math.sin(this.t * l.sway + l.phase) * 0.05,
+          l.phase,
+          Math.cos(this.t * 0.85 * l.sway + l.phase) * 0.05,
+        );
+        dummy.updateMatrix();
+        for (const m of this.seaLanternMeshes) m.setMatrixAt(i, dummy.matrix);
+      }
+      for (const m of this.seaLanternMeshes) m.instanceMatrix.needsUpdate = true;
+    }
   }
 
   /* ================= fx helpers ================= */
@@ -6371,6 +6643,7 @@ export class GameEngine {
       for (const isle of this.islands) {
         if (isle.position.z > bz - 120) this.recycleIsland(isle);
       }
+      this.updateSeaScenery(bz, cam.position);
     } else if (isCanal) {
       this.updateCanalCorridor(bz);
     } else {
