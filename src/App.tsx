@@ -22,6 +22,7 @@ import {
   saveSettings,
   unlockBoatWithLights,
   unlockMangroveWithLights,
+  type CanalTimeMode,
   type EnvironmentMode,
   type GameSettings,
   type MangroveTimeMode,
@@ -35,6 +36,13 @@ const MANGROVE_TIME_OPTIONS: Array<{ id: MangroveTimeMode; short: string; label:
   { id: "dawn", short: "Dawn", label: "Dawn Mist" },
   { id: "golden", short: "Golden", label: "Golden Hour" },
   { id: "moonlit", short: "Moonlit", label: "Moonlit" },
+];
+
+const CANAL_TIME_OPTIONS: Array<{ id: CanalTimeMode; short: string; label: string }> = [
+  { id: "cycle", short: "Cycle", label: "Dynamic Cycle" },
+  { id: "golden", short: "Golden", label: "Golden Hour" },
+  { id: "blue", short: "Blue", label: "Blue Hour" },
+  { id: "night", short: "Night", label: "Lamplit Night" },
 ];
 
 /* ------------------------------ inline icons ------------------------------ */
@@ -432,11 +440,11 @@ export default function App() {
   useEffect(() => {
     if (state !== "menu") return;
     if (menuView === "home") {
-      engineRef.current?.previewEnvironment("sea", false, settings.mangroveTime);
+      engineRef.current?.previewEnvironment("sea", false, settings.mangroveTime, settings.canalTime);
     } else {
-      engineRef.current?.previewEnvironment(previewMode, false, settings.mangroveTime);
+      engineRef.current?.previewEnvironment(previewMode, false, settings.mangroveTime, settings.canalTime);
     }
-  }, [state, menuView, previewMode, settings.mangroveTime]);
+  }, [state, menuView, previewMode, settings.mangroveTime, settings.canalTime]);
 
   useEffect(() => {
     const initial = loadSettings();
@@ -1418,7 +1426,7 @@ export default function App() {
                     {/* Historic Canal visual preview banner */}
                     <div className="relative h-48 sm:h-52 w-full overflow-hidden bg-[#14171d]">
                       <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-[1.03]">
-                        <EnvironmentPreview mode="canal" className="h-full w-full" />
+                        <EnvironmentPreview mode="canal" canalTime={settings.canalTime} className="h-full w-full" />
                       </div>
                       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,transparent_48%,rgba(16,18,24,0.52)_100%)]" />
                       <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-amber/35 to-transparent" />
@@ -1430,7 +1438,7 @@ export default function App() {
                       </div>
                       <div className="pointer-events-none absolute bottom-3.5 left-5 right-5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.16em] text-amber/85">
                         <span className="rounded-full border border-amber/25 bg-[#12151c]/75 px-2.5 py-0.5 backdrop-blur-xs">
-                          Historic Canal
+                          {CANAL_TIME_OPTIONS.find((o) => o.id === settings.canalTime)?.label ?? "Dynamic Cycle"}
                         </span>
                       </div>
                     </div>
@@ -1448,6 +1456,34 @@ export default function App() {
                         >
                           {I.play("h-5 w-5")}
                         </button>
+                      </div>
+
+                      <div
+                        className="mt-3 flex items-center gap-1 rounded-xl border border-amber/20 bg-[#12151c]/85 p-1"
+                        role="group"
+                        aria-label="Canal time of day"
+                      >
+                        {CANAL_TIME_OPTIONS.map((opt) => {
+                          const active = settings.canalTime === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPreviewMode("canal");
+                                updateSettings({ canalTime: opt.id });
+                              }}
+                              className={`flex-1 rounded-lg py-1.5 text-[10px] font-bold uppercase tracking-wider transition-all ${
+                                active
+                                  ? "bg-amber text-ink shadow-[0_0_12px_rgba(255,180,84,0.35)]"
+                                  : "text-foam/65 hover:text-foam"
+                              }`}
+                            >
+                              {opt.short}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
@@ -2304,6 +2340,33 @@ export default function App() {
                           className={`rounded-lg px-2.5 py-1.5 text-xs transition-all duration-150 ${
                             active
                               ? "bg-[#43E6C1] font-bold text-[#031915] shadow-[0_0_12px_rgba(67,230,193,0.35)]"
+                              : "font-medium text-foam/60 hover:text-foam"
+                          }`}
+                        >
+                          {opt.short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 4.6. Canal Time of Day */}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    {I.sun("h-4 w-4 text-amber/80")}
+                    <span>Canal time</span>
+                  </div>
+                  <div className="flex rounded-xl border border-[#1b2b33] bg-[#0c161c] p-1">
+                    {CANAL_TIME_OPTIONS.map((opt) => {
+                      const active = settings.canalTime === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateSettings({ canalTime: opt.id })}
+                          className={`rounded-lg px-2.5 py-1.5 text-xs transition-all duration-150 ${
+                            active
+                              ? "bg-[#f5a75b] font-bold text-[#121c22] shadow-[0_0_12px_rgba(245,167,91,0.35)]"
                               : "font-medium text-foam/60 hover:text-foam"
                           }`}
                         >

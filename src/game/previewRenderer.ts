@@ -3,7 +3,7 @@
    canvases so desktop and Android WebViews never hit WebGL context limits. */
 import * as THREE from "three";
 import { addBoatDecor, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
-import type { EnvironmentMode, MangroveTimeMode } from "./storage";
+import type { CanalTimeMode, EnvironmentMode, MangroveTimeMode } from "./storage";
 import {
   ISLAND_FRAG,
   ISLAND_VERT,
@@ -807,7 +807,7 @@ function buildBoatShowcaseScene(level: BoatLevel, glowTex: THREE.Texture) {
 interface PreviewSceneRig {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  update: (t: number, locked: boolean, yawOffset?: number, mangroveTime?: MangroveTimeMode) => void;
+  update: (t: number, locked: boolean, yawOffset?: number, timeMode?: MangroveTimeMode | CanalTimeMode) => void;
 }
 
 function createSkyAndWater(
@@ -1621,15 +1621,15 @@ function buildMangrovePreviewScene(
   return {
     scene,
     camera,
-    update: (t: number, locked: boolean, _yawOffset = 0, mangroveTime: MangroveTimeMode = "cycle") => {
+    update: (t: number, locked: boolean, _yawOffset = 0, timeMode: MangroveTimeMode | CanalTimeMode = "cycle") => {
       sharedUniforms.uTime.value = t;
       const dt = Math.min(0.1, Math.max(0.016, t - lastT));
       lastT = t;
 
       const phaseKey: "dawn" | "golden" | "moonlit" =
-        mangroveTime === "cycle"
-          ? ((["dawn", "golden", "moonlit"] as const)[Math.floor(t / 5) % 3])
-          : mangroveTime;
+        timeMode === "dawn" || timeMode === "golden" || timeMode === "moonlit"
+          ? timeMode
+          : ((["dawn", "golden", "moonlit"] as const)[Math.floor(t / 5) % 3]);
       const k = looks[phaseKey];
       const a = 1 - Math.exp(-dt * 2.2);
 
@@ -1791,11 +1791,102 @@ function buildCanalPreviewScene(
   glowPos[1].set(-16.5, 4.2, -10.0, 1.15);
   glowPos[2].set(16.5, 4.2, -18.0, 1.15);
 
+  const looks = {
+    golden: {
+      horizon: new THREE.Color("#ffc48a"),
+      mid: new THREE.Color("#7d86ab"),
+      zenith: new THREE.Color("#3b6cb0"),
+      haze: new THREE.Color("#e6b68c"),
+      fogD: 0.0072,
+      deep: new THREE.Color("#0f3a43"),
+      scatter: new THREE.Color("#28747c"),
+      hs: new THREE.Color("#9db6e6"),
+      hg: new THREE.Color("#6a5a4a"),
+      hi: 1.15,
+      sc: new THREE.Color("#ffd2a0"),
+      si: 2.8,
+      dir: new THREE.Vector3(60, 38, -30).normalize(),
+      glare: 0.68,
+      starV: 0.0,
+      lampOp: 0.28,
+      lan: 0.22,
+    },
+    blue: {
+      horizon: new THREE.Color("#6a73ab"),
+      mid: new THREE.Color("#28366d"),
+      zenith: new THREE.Color("#0b1a42"),
+      haze: new THREE.Color("#4b5588"),
+      fogD: 0.0088,
+      deep: new THREE.Color("#08212e"),
+      scatter: new THREE.Color("#17525f"),
+      hs: new THREE.Color("#6f86c8"),
+      hg: new THREE.Color("#2a2a3a"),
+      hi: 0.75,
+      sc: new THREE.Color("#9aaeff"),
+      si: 0.7,
+      dir: new THREE.Vector3(-50, 30, -40).normalize(),
+      glare: 0.24,
+      starV: 0.72,
+      lampOp: 0.68,
+      lan: 0.68,
+    },
+    night: {
+      horizon: new THREE.Color("#141c3c"),
+      mid: new THREE.Color("#0a1228"),
+      zenith: new THREE.Color("#02040d"),
+      haze: new THREE.Color("#0b1226"),
+      fogD: 0.0105,
+      deep: new THREE.Color("#050f1a"),
+      scatter: new THREE.Color("#144354"),
+      hs: new THREE.Color("#2a3a78"),
+      hg: new THREE.Color("#0a0a12"),
+      hi: 0.42,
+      sc: new THREE.Color("#6677ff"),
+      si: 0.28,
+      dir: new THREE.Vector3(-40, 50, -30).normalize(),
+      glare: 0.14,
+      starV: 1.0,
+      lampOp: 0.92,
+      lan: 1.0,
+    },
+  };
+  let lastT = 0;
+
   return {
     scene,
     camera,
-    update: (t: number, locked: boolean) => {
+    update: (t: number, locked: boolean, _yawOffset = 0, timeMode: string = "cycle") => {
       sharedUniforms.uTime.value = t;
+      const dt = Math.min(0.1, Math.max(0.016, t - lastT));
+      lastT = t;
+
+      const phaseKey: "golden" | "blue" | "night" =
+        timeMode === "golden" || timeMode === "blue" || timeMode === "night"
+          ? timeMode
+          : ((["golden", "blue", "night"] as const)[Math.floor(t / 5) % 3]);
+      const k = looks[phaseKey];
+      const a = 1 - Math.exp(-dt * 2.2);
+
+      sharedUniforms.uHorizon.value.lerp(k.horizon, a);
+      sharedUniforms.uMid.value.lerp(k.mid, a);
+      sharedUniforms.uZenith.value.lerp(k.zenith, a);
+      sharedUniforms.uHaze.value.lerp(k.haze, a);
+      sharedUniforms.uSunColor.value.lerp(k.sc, a);
+      sharedUniforms.uDeep.value.lerp(k.deep, a);
+      sharedUniforms.uScatter.value.lerp(k.scatter, a);
+      sharedUniforms.uSunDir.value.lerp(k.dir, a).normalize();
+      sharedUniforms.uSunGlare.value += (k.glare - sharedUniforms.uSunGlare.value) * a;
+      sharedUniforms.uStarVis.value += (k.starV - sharedUniforms.uStarVis.value) * a;
+      sharedUniforms.uFogDensity.value += (k.fogD - sharedUniforms.uFogDensity.value) * a;
+
+      hemi.color.lerp(k.hs, a);
+      hemi.groundColor.lerp(k.hg, a);
+      hemi.intensity += (k.hi - hemi.intensity) * a;
+      sun.color.lerp(k.sc, a);
+      sun.intensity += (k.si - sun.intensity) * a;
+      sun.position.copy(sharedUniforms.uSunDir.value).multiplyScalar(90);
+      lampMat.opacity += (k.lampOp - lampMat.opacity) * a;
+
       camera.position.set(
         0.4 + Math.sin(t * 0.32) * 0.35,
         3.2 + Math.sin(t * 0.52) * 0.08,
@@ -1810,11 +1901,12 @@ function buildCanalPreviewScene(
       boat.group.rotation.z = Math.sin(t * 1.1) * 0.025;
 
       const dim = locked ? 0.76 : 1.0;
+      const lanScale = k.lan * dim;
       const flicker = 1 + 0.08 * Math.sin(t * 10.5) + 0.04 * Math.sin(t * 21.4);
-      boat.lanternLight.intensity = 34 * flicker * dim;
-      boat.lanternHalo.scale.setScalar(3.1 * flicker);
+      boat.lanternLight.intensity = 34 * flicker * lanScale;
+      boat.lanternHalo.scale.setScalar((1.6 + 1.5 * k.lan) * flicker);
       boat.lanternPivot.rotation.z = Math.sin(t * 1.8) * 0.05;
-      updateLanternGlowUniform(boat, glowPos[0], 1.85 * flicker * dim);
+      updateLanternGlowUniform(boat, glowPos[0], 1.85 * flicker * (0.45 + 0.55 * lanScale));
     },
   };
 }
@@ -1828,7 +1920,7 @@ interface TargetEntry {
   level: BoatLevel;
   locked: boolean;
   yawOffset: number;
-  mangroveTime: MangroveTimeMode;
+  timeMode: MangroveTimeMode | CanalTimeMode;
 }
 
 class PreviewManager {
@@ -1884,9 +1976,9 @@ class PreviewManager {
     canvas: HTMLCanvasElement,
     mode: EnvironmentMode,
     locked: boolean,
-    mangroveTime: MangroveTimeMode = "cycle",
+    timeMode: MangroveTimeMode | CanalTimeMode = "cycle",
   ) {
-    this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0, mangroveTime });
+    this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0, timeMode });
     if (!this.raf && this.ensureInit()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
@@ -1894,16 +1986,16 @@ class PreviewManager {
   }
 
   registerBoat(canvas: HTMLCanvasElement, level: BoatLevel, locked: boolean, yawOffset = 0) {
-    this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset, mangroveTime: "cycle" });
+    this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset, timeMode: "cycle" });
     if (!this.raf && this.ensureInit()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
     }
   }
 
-  setMangroveTime(canvas: HTMLCanvasElement, mangroveTime: MangroveTimeMode) {
+  setTimeMode(canvas: HTMLCanvasElement, timeMode: MangroveTimeMode | CanalTimeMode) {
     const entry = this.targets.get(canvas);
-    if (entry) entry.mangroveTime = mangroveTime;
+    if (entry) entry.timeMode = timeMode;
   }
 
   setBoatYaw(canvas: HTMLCanvasElement, yawOffset: number) {
@@ -1937,7 +2029,7 @@ class PreviewManager {
     const renderer = this.renderer;
 
     for (const entry of this.targets.values()) {
-      const { canvas, kind, mode, level, locked, yawOffset, mangroveTime } = entry;
+      const { canvas, kind, mode, level, locked, yawOffset, timeMode } = entry;
       const w = canvas.width;
       const h = canvas.height;
       if (w < 4 || h < 4) continue;
@@ -1964,7 +2056,7 @@ class PreviewManager {
         rig.camera.updateProjectionMatrix();
       }
 
-      rig.update(t, locked, yawOffset, mangroveTime);
+      rig.update(t, locked, yawOffset, timeMode);
       renderer.render(rig.scene, rig.camera);
       ctx.drawImage(renderer.domElement, 0, 0, w, h);
     }

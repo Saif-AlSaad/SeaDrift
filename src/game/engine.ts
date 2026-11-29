@@ -12,6 +12,7 @@ import type { GameAudio } from "./audio";
 import { addBoatDecor, BOAT_SPECS, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
 import {
   MODE_DIFFICULTY_MULT,
+  type CanalTimeMode,
   type EnvironmentMode,
   type GameSettings,
   type MangroveTimeMode,
@@ -541,6 +542,7 @@ interface AtmosphereConfig {
   exposure?: number;
   lanternScale?: number;
   bioIntensity?: number;
+  canalGlow?: number;
 }
 
 const BIOMES: Record<"dusk" | "abyss" | "graveyard", AtmosphereConfig> = {
@@ -672,70 +674,75 @@ const MANGROVE_TIMES: Record<"dawn" | "golden" | "moonlit", AtmosphereConfig> = 
   },
 };
 
-const CANAL_AREAS: Record<"golden" | "merchant" | "warehouse" | "oldtown", AtmosphereConfig> = {
+const CANAL_TIMES: Record<"golden" | "blue" | "night", AtmosphereConfig> = {
   golden: {
-    name: "Golden Quay",
+    name: "Golden Hour",
     horizon: new THREE.Color("#ffc48a"),
     mid: new THREE.Color("#7d86ab"),
     zenith: new THREE.Color("#3b6cb0"),
     haze: new THREE.Color("#e6b68c"),
     sunColor: new THREE.Color("#ffd2a0"),
     sunGlare: 0.72,
-    starBoost: 0.35,
+    starBoost: 0.0,
     deep: new THREE.Color("#0f3a43"),
     scatter: new THREE.Color("#28747c"),
-    fogDensity: 0.0068,
-    fogColor: new THREE.Color("#c99c7c"),
-    hemiInt: 0.92,
-    sunInt: 1.85,
+    fogDensity: 0.0072,
+    fogColor: new THREE.Color("#e6b68c"),
+    hemiInt: 1.15,
+    sunInt: 2.8,
+    hemiSky: new THREE.Color("#9db6e6"),
+    hemiGround: new THREE.Color("#6a5a4a"),
+    lightDir: new THREE.Vector3(60, 38, -30).normalize(),
+    starVis: 0.0,
+    canalGlow: 0.28,
+    exposure: 1.0,
+    lanternScale: 0.2,
   },
-  merchant: {
-    name: "Merchant Row",
-    horizon: new THREE.Color("#b9828d"),
-    mid: new THREE.Color("#4d598f"),
-    zenith: new THREE.Color("#192b5e"),
-    haze: new THREE.Color("#7f738f"),
-    sunColor: new THREE.Color("#f2b48c"),
-    sunGlare: 0.42,
-    starBoost: 0.65,
-    deep: new THREE.Color("#0b2d38"),
-    scatter: new THREE.Color("#1e606b"),
-    fogDensity: 0.0076,
-    fogColor: new THREE.Color("#5e6185"),
-    hemiInt: 0.72,
-    sunInt: 1.15,
-  },
-  warehouse: {
-    name: "Warehouse Row",
+  blue: {
+    name: "Blue Hour",
     horizon: new THREE.Color("#6a73ab"),
     mid: new THREE.Color("#28366d"),
     zenith: new THREE.Color("#0b1a42"),
-    haze: new THREE.Color("#3b4676"),
+    haze: new THREE.Color("#4b5588"),
     sunColor: new THREE.Color("#9aaeff"),
-    sunGlare: 0.18,
-    starBoost: 0.95,
+    sunGlare: 0.24,
+    starBoost: 0.75,
     deep: new THREE.Color("#08212e"),
     scatter: new THREE.Color("#17525f"),
-    fogDensity: 0.0086,
+    fogDensity: 0.0088,
     fogColor: new THREE.Color("#3b4676"),
-    hemiInt: 0.58,
-    sunInt: 0.68,
+    hemiInt: 0.75,
+    sunInt: 0.7,
+    hemiSky: new THREE.Color("#6f86c8"),
+    hemiGround: new THREE.Color("#2a2a3a"),
+    lightDir: new THREE.Vector3(-50, 30, -40).normalize(),
+    starVis: 0.72,
+    canalGlow: 0.9,
+    exposure: 1.05,
+    lanternScale: 0.68,
   },
-  oldtown: {
-    name: "Midnight Old Town",
+  night: {
+    name: "Lamplit Night",
     horizon: new THREE.Color("#141c3c"),
     mid: new THREE.Color("#0a1228"),
     zenith: new THREE.Color("#02040d"),
     haze: new THREE.Color("#0b1226"),
-    sunColor: new THREE.Color("#7d96e8"),
-    sunGlare: 0.12,
-    starBoost: 1.1,
-    deep: new THREE.Color("#05111e"),
+    sunColor: new THREE.Color("#6677ff"),
+    sunGlare: 0.14,
+    starBoost: 1.15,
+    deep: new THREE.Color("#050f1a"),
     scatter: new THREE.Color("#144354"),
-    fogDensity: 0.0098,
+    fogDensity: 0.0105,
     fogColor: new THREE.Color("#0b1226"),
     hemiInt: 0.42,
-    sunInt: 0.36,
+    sunInt: 0.28,
+    hemiSky: new THREE.Color("#2a3a78"),
+    hemiGround: new THREE.Color("#0a0a12"),
+    lightDir: new THREE.Vector3(-40, 50, -30).normalize(),
+    starVis: 1.0,
+    canalGlow: 1.25,
+    exposure: 1.15,
+    lanternScale: 1.0,
   },
 };
 
@@ -743,6 +750,7 @@ function resolveAreaKey(
   env: EnvironmentMode,
   distMeters: number,
   mangroveTime: MangroveTimeMode = "cycle",
+  canalTime: CanalTimeMode = "cycle",
 ): { key: string; cfg: AtmosphereConfig } {
   if (env === "mangrove") {
     if (mangroveTime !== "cycle") {
@@ -753,10 +761,12 @@ function resolveAreaKey(
     return { key, cfg: MANGROVE_TIMES[key] };
   }
   if (env === "canal") {
-    const idx = getCanalDistrictIndex(distMeters);
-    const keys = ["golden", "merchant", "warehouse", "oldtown"] as const;
-    const key = keys[idx] ?? "golden";
-    return { key, cfg: CANAL_AREAS[key] };
+    if (canalTime !== "cycle") {
+      return { key: canalTime, cfg: CANAL_TIMES[canalTime] };
+    }
+    const phase = distMeters % 900;
+    const key = phase < 300 ? "golden" : phase < 600 ? "blue" : "night";
+    return { key, cfg: CANAL_TIMES[key] };
   }
   const key = distMeters >= 700 ? "graveyard" : distMeters >= 400 ? "abyss" : "dusk";
   return { key, cfg: BIOMES[key] };
@@ -872,6 +882,7 @@ export class GameEngine {
   private uScatterColor = new THREE.Color("#1ea49c");
   private sunGlareMult = 1.0;
   private mangroveTime: MangroveTimeMode = "cycle";
+  private canalTime: CanalTimeMode = "cycle";
   private curLightDir = sunDir();
   private targetLightDir = new THREE.Vector3();
   private uLanternScale = 1.0;
@@ -1266,10 +1277,9 @@ export class GameEngine {
     if (!isMangrove && this.spiritHaven) {
       this.spiritHaven.group.visible = false;
     }
-    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime);
+    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime, this.canalTime);
     const cfg = startArea.cfg;
-    const defaultSunDir = isCanal ? new THREE.Vector3(60, 38, -30).normalize() : sunDir();
-    const initDir = isMangrove ? (cfg.lightDir ?? moonDir()) : defaultSunDir;
+    const initDir = isMangrove || isCanal ? (cfg.lightDir ?? (isCanal ? new THREE.Vector3(60, 38, -30).normalize() : moonDir())) : sunDir();
 
     if (snapAtmosphere) {
       this.curLightDir.copy(initDir);
@@ -1279,8 +1289,8 @@ export class GameEngine {
         this.hemi.color.copy(cfg.hemiSky ?? new THREE.Color("#5c8f99"));
         this.hemi.groundColor.copy(cfg.hemiGround ?? new THREE.Color("#051a19"));
       } else if (isCanal) {
-        this.hemi.color.set("#9db6e6");
-        this.hemi.groundColor.set("#6a5a4a");
+        this.hemi.color.copy(cfg.hemiSky ?? new THREE.Color("#9db6e6"));
+        this.hemi.groundColor.copy(cfg.hemiGround ?? new THREE.Color("#6a5a4a"));
       } else {
         this.hemi.color.set("#8fa9bd");
         this.hemi.groundColor.set("#1a2a30");
@@ -1298,12 +1308,12 @@ export class GameEngine {
       const U = this.U;
       U.uMangrove.value = isMangrove ? 1.0 : 0.0;
       U.uMoonWeight.value = isMangrove ? (cfg.moonWeight ?? 1.0) : 0.0;
-      U.uStarVis.value = isMangrove ? (cfg.starVis ?? 1.0) : 1.0;
-      U.uSunDir.value.copy(isMangrove ? initDir : sunDir());
+      U.uStarVis.value = isMangrove || isCanal ? (cfg.starVis ?? 1.0) : 1.0;
+      U.uSunDir.value.copy(isMangrove || isCanal ? initDir : sunDir());
       U.uMoonDir.value.copy(isMangrove ? initDir : moonDir());
       U.uCanal.value = isCanal ? 1.0 : 0.0;
       if (this.canalGlowMat) {
-        this.canalGlowMat.uniforms.uK.value = isCanal ? 0.42 : 0.0;
+        this.canalGlowMat.uniforms.uK.value = isCanal ? (cfg.canalGlow ?? 0.28) : 0.0;
       }
       U.uHorizon.value.copy(cfg.horizon);
       U.uMid.value.copy(cfg.mid);
@@ -1319,8 +1329,9 @@ export class GameEngine {
       this.fog.color.copy(cfg.fogColor);
       this.hemi.intensity = cfg.hemiInt;
       this.sun.intensity = cfg.sunInt;
-      this.renderer.toneMappingExposure = isMangrove ? (cfg.exposure ?? 1.15) : 1.04;
-      this.uLanternScale = isMangrove ? (cfg.lanternScale ?? 1.0) : 1.0;
+      this.renderer.toneMappingExposure =
+        isMangrove || isCanal ? (cfg.exposure ?? (isMangrove ? 1.15 : 1.0)) : 1.04;
+      this.uLanternScale = isMangrove || isCanal ? (cfg.lanternScale ?? 1.0) : 1.0;
       if (this.fMat) this.fMat.uniforms.uK.value = isMangrove ? (cfg.fireflyK ?? 1.0) : 0.0;
       if (this.mBioMat) this.mBioMat.emissiveIntensity = isMangrove ? (cfg.bioIntensity ?? 0.95) : 0.95;
     }
@@ -1328,9 +1339,11 @@ export class GameEngine {
 
   applySettings(s: GameSettings) {
     const prevEnv = this.environment;
-    const prevTime = this.mangroveTime;
+    const prevMangroveTime = this.mangroveTime;
+    const prevCanalTime = this.canalTime;
     this.environment = s.environment ?? "sea";
     this.mangroveTime = s.mangroveTime ?? "cycle";
+    this.canalTime = s.canalTime ?? "cycle";
     this.screenShakeEnabled = s.screenShake;
     this.touchControl = s.touchControl;
     this.haptics = s.haptics;
@@ -1340,7 +1353,12 @@ export class GameEngine {
       this.setBoatLevel(s.boatLevel);
     }
 
-    if (this.state === "menu" || prevEnv !== this.environment || prevTime !== this.mangroveTime) {
+    if (
+      this.state === "menu" ||
+      prevEnv !== this.environment ||
+      prevMangroveTime !== this.mangroveTime ||
+      prevCanalTime !== this.canalTime
+    ) {
       this.syncEnvironmentVisuals(this.state === "menu" && prevEnv !== this.environment);
     }
 
@@ -1357,12 +1375,26 @@ export class GameEngine {
   }
 
   /** Switch the live 3D menu preview environment (e.g., on Home or Mode Selection hover/reveal). */
-  previewEnvironment(env: EnvironmentMode, snap = false, mangroveTime?: MangroveTimeMode) {
+  previewEnvironment(
+    env: EnvironmentMode,
+    snap = false,
+    mangroveTime?: MangroveTimeMode,
+    canalTime?: CanalTimeMode,
+  ) {
     if (this.state !== "menu") return;
-    const nextTime = mangroveTime ?? this.mangroveTime;
-    if (this.environment === env && this.mangroveTime === nextTime && !snap) return;
+    const nextMangrove = mangroveTime ?? this.mangroveTime;
+    const nextCanal = canalTime ?? this.canalTime;
+    if (
+      this.environment === env &&
+      this.mangroveTime === nextMangrove &&
+      this.canalTime === nextCanal &&
+      !snap
+    ) {
+      return;
+    }
     this.environment = env;
-    this.mangroveTime = nextTime;
+    this.mangroveTime = nextMangrove;
+    this.canalTime = nextCanal;
     this.syncEnvironmentVisuals(snap);
   }
 
@@ -4670,7 +4702,7 @@ export class GameEngine {
       cf.active = false;
       cf.rig.group.visible = false;
     }
-    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime);
+    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime, this.canalTime);
     this.currentBiome = startArea.key;
     this.currentBiomeName = startArea.cfg.name;
     this.lastBiomeAnnounced = startArea.key;
@@ -5211,7 +5243,7 @@ export class GameEngine {
     }
 
     // ---------- biomes & atmosphere ----------
-    const resolvedArea = resolveAreaKey(this.environment, distMeters, this.mangroveTime);
+    const resolvedArea = resolveAreaKey(this.environment, distMeters, this.mangroveTime, this.canalTime);
     if (this.state === "playing" && resolvedArea.key !== this.lastBiomeAnnounced) {
       this.lastBiomeAnnounced = resolvedArea.key;
       this.currentBiome = resolvedArea.key;
@@ -5224,6 +5256,7 @@ export class GameEngine {
       this.environment,
       this.state === "playing" ? distMeters : 0,
       this.mangroveTime,
+      this.canalTime,
     ).cfg;
     const bLerp = Math.min(1, dt * 1.5);
     U.uHorizon.value.lerp(tb.horizon, bLerp);
@@ -5234,18 +5267,14 @@ export class GameEngine {
     U.uSunGlare.value = lerp(U.uSunGlare.value, tb.sunGlare * this.sunGlareMult, bLerp);
     U.uStarBoost.value = lerp(U.uStarBoost.value, tb.starBoost, bLerp);
     U.uMoonWeight.value = lerp(U.uMoonWeight.value, isMangrove ? (tb.moonWeight ?? 1.0) : 0.0, bLerp);
-    U.uStarVis.value = lerp(U.uStarVis.value, isMangrove ? (tb.starVis ?? 1.0) : 1.0, bLerp);
+    U.uStarVis.value = lerp(U.uStarVis.value, isMangrove || isCanal ? (tb.starVis ?? 1.0) : 1.0, bLerp);
     this.uDeepColor.lerp(tb.deep, bLerp);
     this.uScatterColor.lerp(tb.scatter, bLerp);
 
-    if (isMangrove) {
+    if (isMangrove || isCanal) {
       this.tmpHemiSky.copy(tb.hemiSky ?? this.hemi.color);
       this.tmpHemiGround.copy(tb.hemiGround ?? this.hemi.groundColor);
-      this.targetLightDir.copy(tb.lightDir ?? moonDir());
-    } else if (isCanal) {
-      this.tmpHemiSky.set("#9db6e6");
-      this.tmpHemiGround.set("#6a5a4a");
-      this.targetLightDir.set(60, 38, -30).normalize();
+      this.targetLightDir.copy(tb.lightDir ?? (isCanal ? new THREE.Vector3(60, 38, -30).normalize() : moonDir()));
     } else {
       this.tmpHemiSky.set("#8fa9bd");
       this.tmpHemiGround.set("#1a2a30");
@@ -5259,6 +5288,9 @@ export class GameEngine {
     if (isMangrove) {
       U.uSunDir.value.copy(this.curLightDir);
       U.uMoonDir.value.copy(this.curLightDir);
+    } else if (isCanal) {
+      U.uSunDir.value.copy(this.curLightDir);
+      U.uMoonDir.value.lerp(moonDir(), bLerp).normalize();
     } else {
       U.uSunDir.value.lerp(sunDir(), bLerp).normalize();
       U.uMoonDir.value.lerp(moonDir(), bLerp).normalize();
@@ -5266,10 +5298,10 @@ export class GameEngine {
 
     this.renderer.toneMappingExposure = lerp(
       this.renderer.toneMappingExposure,
-      isMangrove ? (tb.exposure ?? 1.15) : 1.04,
+      isMangrove || isCanal ? (tb.exposure ?? (isMangrove ? 1.15 : 1.0)) : 1.04,
       bLerp,
     );
-    this.uLanternScale = lerp(this.uLanternScale, isMangrove ? (tb.lanternScale ?? 1.0) : 1.0, bLerp);
+    this.uLanternScale = lerp(this.uLanternScale, isMangrove || isCanal ? (tb.lanternScale ?? 1.0) : 1.0, bLerp);
     if (this.fMat) {
       this.fMat.uniforms.uK.value = lerp(
         this.fMat.uniforms.uK.value,
@@ -5589,10 +5621,11 @@ export class GameEngine {
       this.lanternFade *
       (1 + Math.sin(this.t * 9.3) * 0.06 + Math.sin(this.t * 23.7) * 0.04) *
       (1 + this.lanternPulse * 0.8);
-    const lScale = isMangrove ? this.uLanternScale : 1.0;
-    this.lanternLight.intensity = (isMangrove ? 54 * lScale : isCanal ? 48 : 42) * lampLevel;
-    this.lanternLight.distance = isMangrove ? lerp(20, 44, lScale) : isCanal ? 40 : 36;
-    this.lanternGlass.emissiveIntensity = (isMangrove ? lerp(1.8, 5.2, lScale) : isCanal ? 4.8 : 4.4) * lampLevel;
+    const lScale = isMangrove || isCanal ? this.uLanternScale : 1.0;
+    this.lanternLight.intensity = (isMangrove ? 54 * lScale : isCanal ? 48 * lScale : 42) * lampLevel;
+    this.lanternLight.distance = isMangrove ? lerp(20, 44, lScale) : isCanal ? lerp(20, 40, lScale) : 36;
+    this.lanternGlass.emissiveIntensity =
+      (isMangrove ? lerp(1.8, 5.2, lScale) : isCanal ? lerp(1.8, 4.8, lScale) : 4.4) * lampLevel;
     if (this.flameMesh) {
       const fl = 0.84 + Math.sin(this.t * 13.7) * 0.15 + Math.sin(this.t * 29.3) * 0.07;
       this.flameMesh.scale.set(1, fl * lampLevel, 1);
@@ -5602,10 +5635,12 @@ export class GameEngine {
       this.pennant.rotation.y = Math.sin(this.t * 2.6) * 0.34 + this.windX * 0.012;
       this.pennant.rotation.z = Math.sin(this.t * 4.1) * 0.09;
     }
-    this.lanternHalo.scale.setScalar((isMangrove ? lerp(1.5, 3.3, lScale) : 3.3) * (0.45 + 0.55 * lampLevel));
+    this.lanternHalo.scale.setScalar(
+      (isMangrove || isCanal ? lerp(1.5, 3.3, lScale) : 3.3) * (0.45 + 0.55 * lampLevel),
+    );
     (this.lanternHalo.material as THREE.SpriteMaterial).opacity = Math.min(
       1,
-      (isMangrove ? lerp(0.32, 0.82, lScale) : 0.82) * lampLevel,
+      (isMangrove || isCanal ? lerp(0.32, 0.82, lScale) : 0.82) * lampLevel,
     );
     this.hullFlash = Math.max(0, this.hullFlash - dt * 3);
     this.hullMat.emissive.setRGB(this.hullFlash * 0.5, this.hullFlash * 0.12, this.hullFlash * 0.04);
@@ -6306,9 +6341,11 @@ export class GameEngine {
     if (this.fMat) this.fMat.uniforms.uScale.value = this.pMat.uniforms.uScale.value;
     if (this.canalGlowMat) {
       this.canalGlowMat.uniforms.uScale.value = this.viewH * this.renderer.getPixelRatio() * 0.85;
-      const dIdx = getCanalDistrictIndex(this.state === "playing" ? distMeters : 0);
-      const targetGlow = dIdx === 0 ? 0.36 : dIdx === 1 ? 0.72 : dIdx === 2 ? 0.98 : 1.28;
-      this.canalGlowMat.uniforms.uK.value = lerp(this.canalGlowMat.uniforms.uK.value, isCanal ? targetGlow : 0, bLerp);
+      this.canalGlowMat.uniforms.uK.value = lerp(
+        this.canalGlowMat.uniforms.uK.value,
+        isCanal ? (tb.canalGlow ?? 0.42) : 0,
+        bLerp,
+      );
     }
 
     // ---------- scenery & uniforms ----------
@@ -6386,7 +6423,11 @@ export class GameEngine {
       this.tmpV.x,
       this.tmpV.y,
       this.tmpV.z,
-      (isMangrove ? lerp(0.55, 2.05, this.uLanternScale) : isCanal ? 1.85 : 1.5) * lampLevel,
+      (isMangrove
+        ? lerp(0.55, 2.05, this.uLanternScale)
+        : isCanal
+          ? lerp(0.55, 1.85, this.uLanternScale)
+          : 1.5) * lampLevel,
     );
     col[0].set(1.0, isMangrove ? 0.68 : isCanal ? 0.62 : 0.52, isMangrove ? 0.32 : isCanal ? 0.28 : 0.2);
     let n = 1;
