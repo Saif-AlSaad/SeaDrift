@@ -5,15 +5,10 @@ import * as THREE from "three";
 import { addBoatDecor, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
 import type { CanalTimeMode, EnvironmentMode, MangroveTimeMode } from "./storage";
 import {
-  ISLAND_FRAG,
-  ISLAND_VERT,
-  islandTreeSpots,
   makeDeckTexture,
   makeDetailedClothTexture,
   makeDetailedWoodTexture,
-  makeIslandGeometry,
   makeLighthouseGroup,
-  makePineTreeGeometry,
 } from "./scenery";
 import {
   makeBioPlantGeometry,
@@ -167,28 +162,6 @@ function makeGlowSpriteTex(): THREE.CanvasTexture {
   grad.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = grad;
   g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-function makeFoamRingTex(): THREE.CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  for (let i = 0; i < 650; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const rr = 64 + Math.pow(Math.random(), 1.8) * 56;
-    const fade = 1 - (rr - 64) / 56;
-    const x = 128 + Math.cos(a) * rr;
-    const y = 128 + Math.sin(a) * rr;
-    const s = 2 + Math.random() * 6 * fade;
-    const grad = g.createRadialGradient(x, y, 0, x, y, s);
-    grad.addColorStop(0, `rgba(255,255,255,${0.12 + fade * 0.36})`);
-    grad.addColorStop(1, "rgba(255,255,255,0)");
-    g.fillStyle = grad;
-    g.fillRect(x - s, y - s, s * 2, s * 2);
-  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -1070,7 +1043,6 @@ function buildSeaPreviewScene(
   deckTex: THREE.CanvasTexture,
   clothTex: THREE.CanvasTexture,
   glowTex: THREE.Texture,
-  foamTex: THREE.Texture,
 ): PreviewSceneRig {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(44, 2, 0.3, 3400);
@@ -1111,53 +1083,6 @@ function buildSeaPreviewScene(
   boat.group.position.set(-0.45, 0, -1.5);
   boat.group.rotation.y = -0.52;
   scene.add(boat.group);
-
-  // Left Alpine Coastal Island + Pine Trees + Surf Foam
-  const islandMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uSunColor: { value: sunColor },
-      uHaze: { value: haze },
-      uHorizon: { value: horizon },
-      uStorm: { value: 0 },
-      uFlash: { value: 0 },
-    },
-    vertexShader: ISLAND_VERT,
-    fragmentShader: ISLAND_FRAG,
-    side: THREE.DoubleSide,
-  });
-  const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.06 });
-  const foamMat = new THREE.MeshBasicMaterial({
-    map: foamTex,
-    color: new THREE.Color(0.92, 0.94, 0.95),
-    transparent: true,
-    opacity: 0.72,
-    depthWrite: false,
-  });
-  const islGroup = new THREE.Group();
-  islGroup.add(new THREE.Mesh(makeIslandGeometry(2.1), islandMat));
-  const spots = islandTreeSpots(2.1, 75);
-  if (spots.length) {
-    const pines = new THREE.InstancedMesh(makePineTreeGeometry(), pineMat, spots.length);
-    const d = new THREE.Object3D();
-    spots.forEach((sp, k) => {
-      d.position.set(sp.x, sp.y + sp.s * 0.12, sp.z);
-      d.rotation.set(sp.lean, k * 1.7, sp.lean * 0.5);
-      d.scale.set(sp.s, sp.s * 1.25, sp.s);
-      d.updateMatrix();
-      pines.setMatrixAt(k, d.matrix);
-    });
-    pines.instanceMatrix.needsUpdate = true;
-    islGroup.add(pines);
-  }
-  const surfGeo = new THREE.PlaneGeometry(2.55, 2.55);
-  surfGeo.rotateX(-Math.PI / 2);
-  const surf = new THREE.Mesh(surfGeo, foamMat);
-  surf.position.y = 0.055;
-  islGroup.add(surf);
-  islGroup.position.set(-46, -0.35, -82);
-  islGroup.scale.set(34, 24, 34);
-  islGroup.rotation.y = 0.7;
-  scene.add(islGroup);
 
   // Right Distant Coastal Lighthouse Haven
   const lighthouse = makeLighthouseGroup();
@@ -2025,9 +1950,8 @@ class PreviewManager {
       const clothTex = makeDetailedClothTexture();
       const barkTex = makeMangroveBarkTexture();
       const glowTex = makeGlowSpriteTex();
-      const foamTex = makeFoamRingTex();
 
-      this.seaRig = buildSeaPreviewScene(woodTex, deckTex, clothTex, glowTex, foamTex);
+      this.seaRig = buildSeaPreviewScene(woodTex, deckTex, clothTex, glowTex);
       this.mangroveRig = buildMangrovePreviewScene(woodTex, deckTex, clothTex, barkTex, glowTex);
       this.canalRig = buildCanalPreviewScene(woodTex, deckTex, clothTex, glowTex);
       this.boatRigs[1] = buildBoatShowcaseScene(1, glowTex);

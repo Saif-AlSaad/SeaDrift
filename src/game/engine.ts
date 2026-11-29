@@ -23,11 +23,6 @@ import {
   makeDoradoGeometry,
   makeFlyingFishGeometry,
   makeSnapperGeometry,
-  makeIslandGeometry,
-  makePineTreeGeometry,
-  islandTreeSpots,
-  ISLAND_VERT,
-  ISLAND_FRAG,
   makeLighthouseGroup,
   makeShipwreckGroup,
   makeBellBuoyGroup,
@@ -861,9 +856,7 @@ export class GameEngine {
   private waterMat!: THREE.ShaderMaterial;
   private waterMesh!: THREE.Mesh;
   private skyMesh!: THREE.Mesh;
-  private islands: THREE.Group[] = [];
   private rockGeos: THREE.BufferGeometry[] = [];
-  private islandGeos: THREE.BufferGeometry[] = [];
   private flameMesh?: THREE.Mesh;
   private pennant?: THREE.Mesh;
 
@@ -1230,7 +1223,6 @@ export class GameEngine {
     this.buildWater();
     for (let i = 0; i < 4; i++) {
       this.rockGeos.push(makeRockGeometry(3.7 + i * 11.3));
-      this.islandGeos.push(makeIslandGeometry(2.1 + i * 3.7));
     }
     this.buildIslands();
     this.glowTex = glowTex;
@@ -1292,9 +1284,6 @@ export class GameEngine {
     const isCanal = this.environment === "canal";
     this.audio.setEnvironment(this.environment);
     this.seaGroup.visible = isSea;
-    for (const isle of this.islands) {
-      isle.visible = isSea;
-    }
     if (isSea && this.seaHills.length) {
       this.resetSeaScenery(this.boat?.position.z ?? 0);
     }
@@ -1505,7 +1494,6 @@ export class GameEngine {
     const sz = -this.boat.position.z;
     this.camera.position.x += sx;
     this.camera.position.z += sz;
-    for (const isle of this.islands) isle.position.z += sz;
     this.resetFishPositions(0, 0);
     this.boat.position.set(0, this.boat.position.y, 0);
     if (this.environment === "sea" && this.seaHills.length) {
@@ -2189,88 +2177,6 @@ export class GameEngine {
   }
 
   private buildIslands() {
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uSunColor: this.U.uSunColor,
-        uHaze: this.U.uHaze,
-        uHorizon: this.U.uHorizon,
-        uStorm: this.U.uStorm,
-        uFlash: this.U.uFlash,
-      },
-      vertexShader: ISLAND_VERT,
-      fragmentShader: ISLAND_FRAG,
-      side: THREE.DoubleSide,
-    });
-    const rockMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.88,
-      fog: false,
-      emissive: 0x182422,
-      emissiveIntensity: 0.5,
-    });
-    const treeMat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.78,
-      metalness: 0.08,
-      fog: false,
-    });
-    const treeGeo = makePineTreeGeometry();
-    const foamMat = new THREE.MeshBasicMaterial({
-      map: makeFoamRingTexture(),
-      color: new THREE.Color(0.88, 0.94, 0.96),
-      transparent: true,
-      opacity: 0.75,
-      depthWrite: false,
-      fog: false,
-    });
-    const foamGeo = new THREE.PlaneGeometry(2.6, 2.6);
-    foamGeo.rotateX(-Math.PI / 2);
-
-    for (let i = 0; i < 8; i++) {
-      const seed = 2.1 + (i % 4) * 3.7;
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(this.islandGeos[i % this.islandGeos.length], mat));
-
-      // satellite sea stacks clustered off the coast
-      for (let k = 0; k < 3; k++) {
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.72 + Math.random() * 0.32;
-        const spire = new THREE.Mesh(this.rockGeos[(i + k) % this.rockGeos.length], rockMat);
-        spire.position.set(Math.cos(a) * r, -0.02, Math.sin(a) * r);
-        const sc = 0.09 + Math.random() * 0.11;
-        spire.scale.set(sc, sc * (1.5 + Math.random()), sc);
-        spire.rotation.y = Math.random() * 6;
-        g.add(spire);
-      }
-
-      // broken surf around the shoreline
-      const foam = new THREE.Mesh(foamGeo, foamMat);
-      foam.position.y = 0.055;
-      foam.rotation.y = Math.random() * 6;
-      g.add(foam);
-
-      // wind-sculpted alpine pines on the lush mountain slopes
-      const spots = islandTreeSpots(seed, 90);
-      if (spots.length) {
-        const trees = new THREE.InstancedMesh(treeGeo, treeMat, spots.length);
-        const dummy = new THREE.Object3D();
-        spots.forEach((sp, k) => {
-          dummy.position.set(sp.x, sp.y + sp.s * 0.12, sp.z);
-          dummy.rotation.set(sp.lean, Math.random() * 6, sp.lean * 0.6);
-          dummy.scale.set(sp.s, sp.s * (1.0 + Math.random() * 0.6), sp.s);
-          dummy.updateMatrix();
-          trees.setMatrixAt(k, dummy.matrix);
-        });
-        trees.instanceMatrix.needsUpdate = true;
-        trees.frustumCulled = false;
-        g.add(trees);
-      }
-
-      this.islands.push(g);
-      this.seaGroup.add(g);
-      this.recycleIsland(g, -180 - Math.random() * 320);
-    }
-
     // Hill Bay surrounding coastal hills (periodic 640m slabs, 2 per side)
     const hillMat = makeHillMaterial(this.U);
     const hillQ = this.isMobile ? "low" : "high";
@@ -4849,21 +4755,6 @@ export class GameEngine {
     this.pGeo.setDrawRange(0, 0);
   }
 
-  private recycleIsland(g: THREE.Group, z?: number) {
-    const side = Math.random() < 0.5 ? -1 : 1;
-    const s = 32 + Math.random() * 32;
-    const sx = s * (0.95 + Math.random() * 0.4);
-    const sy = s * (0.58 + Math.random() * 0.42);
-    const sz = s * (0.95 + Math.random() * 0.4);
-    g.scale.set(sx, sy, sz);
-    g.position.set(
-      side * (76 + Math.random() * 48),
-      -g.scale.y * 0.16,
-      z ?? this.boat.position.z - (360 + Math.random() * 260),
-    );
-    g.rotation.y = Math.random() * Math.PI * 2;
-  }
-
   private positionSeaLandmark(
     lm: {
       kind: "arch" | "torii" | "reef" | "crystal" | "temple" | "ribs" | "galleon";
@@ -6640,9 +6531,6 @@ export class GameEngine {
     this.uCloudShift.value = bz * 0.0006;
     this.uBoat.set(bx, bz, this.vxSmooth / Math.max(this.speed, 6), clamp(this.speed / 19, 0, 1.25));
     if (isSea) {
-      for (const isle of this.islands) {
-        if (isle.position.z > bz - 120) this.recycleIsland(isle);
-      }
       this.updateSeaScenery(bz, cam.position);
     } else if (isCanal) {
       this.updateCanalCorridor(bz);
