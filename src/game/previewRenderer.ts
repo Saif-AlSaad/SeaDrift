@@ -3,7 +3,7 @@
    canvases so desktop and Android WebViews never hit WebGL context limits. */
 import * as THREE from "three";
 import { addBoatDecor, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
-import type { CanalTimeMode, EnvironmentMode, MangroveTimeMode } from "./storage";
+import type { EnvironmentMode } from "./storage";
 import {
   makeDeckTexture,
   makeDetailedClothTexture,
@@ -791,7 +791,7 @@ function buildBoatShowcaseScene(level: BoatLevel, glowTex: THREE.Texture) {
 interface PreviewSceneRig {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
-  update: (t: number, locked: boolean, yawOffset?: number, timeMode?: MangroveTimeMode | CanalTimeMode) => void;
+  update: (t: number, locked: boolean, yawOffset?: number) => void;
 }
 
 function createSkyAndWater(
@@ -1614,15 +1614,12 @@ function buildMangrovePreviewScene(
   return {
     scene,
     camera,
-    update: (t: number, locked: boolean, _yawOffset = 0, timeMode: MangroveTimeMode | CanalTimeMode = "cycle") => {
+    update: (t: number, locked: boolean) => {
       sharedUniforms.uTime.value = t;
       const dt = Math.min(0.1, Math.max(0.016, t - lastT));
       lastT = t;
 
-      const phaseKey: "dawn" | "golden" | "moonlit" =
-        timeMode === "dawn" || timeMode === "golden" || timeMode === "moonlit"
-          ? timeMode
-          : ((["dawn", "golden", "moonlit"] as const)[Math.floor(t / 5) % 3]);
+      const phaseKey = (["dawn", "golden", "moonlit"] as const)[Math.floor(t / 5) % 3];
       const k = looks[phaseKey];
       const a = 1 - Math.exp(-dt * 2.2);
 
@@ -1848,15 +1845,12 @@ function buildCanalPreviewScene(
   return {
     scene,
     camera,
-    update: (t: number, locked: boolean, _yawOffset = 0, timeMode: string = "cycle") => {
+    update: (t: number, locked: boolean) => {
       sharedUniforms.uTime.value = t;
       const dt = Math.min(0.1, Math.max(0.016, t - lastT));
       lastT = t;
 
-      const phaseKey: "golden" | "blue" | "night" =
-        timeMode === "golden" || timeMode === "blue" || timeMode === "night"
-          ? timeMode
-          : ((["golden", "blue", "night"] as const)[Math.floor(t / 5) % 3]);
+      const phaseKey = (["golden", "blue", "night"] as const)[Math.floor(t / 5) % 3];
       const k = looks[phaseKey];
       const a = 1 - Math.exp(-dt * 2.2);
 
@@ -1913,7 +1907,6 @@ interface TargetEntry {
   level: BoatLevel;
   locked: boolean;
   yawOffset: number;
-  timeMode: MangroveTimeMode | CanalTimeMode;
 }
 
 class PreviewManager {
@@ -1968,9 +1961,8 @@ class PreviewManager {
     canvas: HTMLCanvasElement,
     mode: EnvironmentMode,
     locked: boolean,
-    timeMode: MangroveTimeMode | CanalTimeMode = "cycle",
   ) {
-    this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0, timeMode });
+    this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0 });
     if (!this.raf && this.ensureInit()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
@@ -1978,16 +1970,11 @@ class PreviewManager {
   }
 
   registerBoat(canvas: HTMLCanvasElement, level: BoatLevel, locked: boolean, yawOffset = 0) {
-    this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset, timeMode: "cycle" });
+    this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset });
     if (!this.raf && this.ensureInit()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
     }
-  }
-
-  setTimeMode(canvas: HTMLCanvasElement, timeMode: MangroveTimeMode | CanalTimeMode) {
-    const entry = this.targets.get(canvas);
-    if (entry) entry.timeMode = timeMode;
   }
 
   setBoatYaw(canvas: HTMLCanvasElement, yawOffset: number) {
@@ -2021,7 +2008,7 @@ class PreviewManager {
     const renderer = this.renderer;
 
     for (const entry of this.targets.values()) {
-      const { canvas, kind, mode, level, locked, yawOffset, timeMode } = entry;
+      const { canvas, kind, mode, level, locked, yawOffset } = entry;
       const w = canvas.width;
       const h = canvas.height;
       if (w < 4 || h < 4) continue;
@@ -2048,7 +2035,7 @@ class PreviewManager {
         rig.camera.updateProjectionMatrix();
       }
 
-      rig.update(t, locked, yawOffset, timeMode);
+      rig.update(t, locked, yawOffset);
       renderer.render(rig.scene, rig.camera);
       ctx.drawImage(renderer.domElement, 0, 0, w, h);
     }

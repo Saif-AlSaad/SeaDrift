@@ -1,12 +1,10 @@
 import { useEffect, useRef } from "react";
 import { previewManager } from "../game/previewRenderer";
-import type { CanalTimeMode, EnvironmentMode, MangroveTimeMode } from "../game/storage";
+import type { EnvironmentMode } from "../game/storage";
 
 interface EnvironmentPreviewProps {
   mode: EnvironmentMode;
   locked?: boolean;
-  mangroveTime?: MangroveTimeMode;
-  canalTime?: CanalTimeMode;
   className?: string;
 }
 
@@ -17,12 +15,9 @@ interface EnvironmentPreviewProps {
 export function EnvironmentPreview({
   mode,
   locked = false,
-  mangroveTime = "cycle",
-  canalTime = "cycle",
   className = "",
 }: EnvironmentPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const timeMode = mode === "canal" ? canalTime : mangroveTime;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -45,20 +40,13 @@ export function EnvironmentPreview({
     const obs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     obs?.observe(canvas);
 
-    previewManager.register(canvas, mode, locked, timeMode);
+    previewManager.register(canvas, mode, locked);
 
     return () => {
       obs?.disconnect();
       previewManager.unregister(canvas);
     };
   }, [mode, locked]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (canvas) {
-      previewManager.setTimeMode(canvas, timeMode);
-    }
-  }, [timeMode]);
 
   return (
     <canvas

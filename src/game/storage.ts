@@ -6,8 +6,6 @@ export type QualitySetting = "auto" | "high" | "medium" | "low";
 export type SunGlareSetting = "soft" | "minimal";
 export type TouchControl = "drag" | "follow" | "tilt";
 export type EnvironmentMode = "sea" | "mangrove" | "canal";
-export type MangroveTimeMode = "cycle" | "moonlit" | "dawn" | "golden";
-export type CanalTimeMode = "cycle" | "golden" | "blue" | "night";
 
 /** Fixed difficulty multipliers per game mode: Sea Mode = 1.0x, Canal Mode = 1.15x, Mangrove Mode = 1.3x. */
 export const MODE_DIFFICULTY_MULT: Record<EnvironmentMode, number> = {
@@ -30,8 +28,6 @@ export interface GameSettings {
   haptics: boolean;
   autoFullscreen: boolean;
   environment: EnvironmentMode;
-  mangroveTime: MangroveTimeMode;
-  canalTime: CanalTimeMode;
   boatLevel: BoatLevel;
 }
 
@@ -63,8 +59,6 @@ export const DEFAULT_SETTINGS: GameSettings = {
   haptics: true,
   autoFullscreen: true,
   environment: "sea",
-  mangroveTime: "cycle",
-  canalTime: "cycle",
   boatLevel: 1,
 };
 
@@ -115,20 +109,6 @@ export function loadSettings(): GameSettings {
         loadUnlockedModes().includes(parsed.environment)
           ? parsed.environment
           : "sea",
-      mangroveTime:
-        parsed.mangroveTime === "cycle" ||
-        parsed.mangroveTime === "moonlit" ||
-        parsed.mangroveTime === "dawn" ||
-        parsed.mangroveTime === "golden"
-          ? parsed.mangroveTime
-          : DEFAULT_SETTINGS.mangroveTime,
-      canalTime:
-        parsed.canalTime === "cycle" ||
-        parsed.canalTime === "golden" ||
-        parsed.canalTime === "blue" ||
-        parsed.canalTime === "night"
-          ? parsed.canalTime
-          : DEFAULT_SETTINGS.canalTime,
       boatLevel:
         (parsed.boatLevel === 2 || parsed.boatLevel === 3) &&
         loadUnlockedBoats().includes(parsed.boatLevel)

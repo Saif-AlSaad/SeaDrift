@@ -889,7 +889,7 @@ export function makeFallenTrunkGeometry(seed = 31.1): THREE.BufferGeometry {
   for (let k = 0; k < 8; k++) {
     const a = rnd() * 6.28, d = 0.4 + rnd() * 1.4;
     const cx = -0.55, cy = 1.2 + Math.sin(a) * d * 0.8, cz = Math.cos(a) * d;
-    const r = 0.14 + rnd() * 0.14, g = new THREE.IcosahedronGeometry(r, 0).toNonIndexed();
+    const r = 0.14 + rnd() * 0.14, g = new THREE.IcosahedronGeometry(r, 0);
     g.translate(cx, cy, cz);
     const n = g.getAttribute("position").count;
     const cc = new Float32Array(n * 3);

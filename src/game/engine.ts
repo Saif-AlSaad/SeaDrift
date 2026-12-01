@@ -12,10 +12,8 @@ import type { GameAudio } from "./audio";
 import { addBoatDecor, BOAT_SPECS, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
 import {
   MODE_DIFFICULTY_MULT,
-  type CanalTimeMode,
   type EnvironmentMode,
   type GameSettings,
-  type MangroveTimeMode,
 } from "./storage";
 import {
   makeFishScaleTexture,
@@ -761,21 +759,13 @@ const CANAL_TIMES: Record<"golden" | "blue" | "night", AtmosphereConfig> = {
 function resolveAreaKey(
   env: EnvironmentMode,
   distMeters: number,
-  mangroveTime: MangroveTimeMode = "cycle",
-  canalTime: CanalTimeMode = "cycle",
 ): { key: string; cfg: AtmosphereConfig } {
   if (env === "mangrove") {
-    if (mangroveTime !== "cycle") {
-      return { key: mangroveTime, cfg: MANGROVE_TIMES[mangroveTime] };
-    }
     const phase = distMeters % 900;
     const key = phase < 300 ? "dawn" : phase < 600 ? "golden" : "moonlit";
     return { key, cfg: MANGROVE_TIMES[key] };
   }
   if (env === "canal") {
-    if (canalTime !== "cycle") {
-      return { key: canalTime, cfg: CANAL_TIMES[canalTime] };
-    }
     const phase = distMeters % 900;
     const key = phase < 300 ? "golden" : phase < 600 ? "blue" : "night";
     return { key, cfg: CANAL_TIMES[key] };
@@ -891,8 +881,6 @@ export class GameEngine {
   private uDeepColor = new THREE.Color("#08323f");
   private uScatterColor = new THREE.Color("#1ea49c");
   private sunGlareMult = 1.0;
-  private mangroveTime: MangroveTimeMode = "cycle";
-  private canalTime: CanalTimeMode = "cycle";
   private curLightDir = sunDir();
   private targetLightDir = new THREE.Vector3();
   private uLanternScale = 1.0;
@@ -1305,7 +1293,7 @@ export class GameEngine {
     if (!isMangrove && this.spiritHaven) {
       this.spiritHaven.group.visible = false;
     }
-    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime, this.canalTime);
+    const startArea = resolveAreaKey(this.environment, 0);
     const cfg = startArea.cfg;
     const initDir = isMangrove || isCanal ? (cfg.lightDir ?? (isCanal ? new THREE.Vector3(60, 38, -30).normalize() : moonDir())) : sunDir();
 
@@ -1367,11 +1355,7 @@ export class GameEngine {
 
   applySettings(s: GameSettings) {
     const prevEnv = this.environment;
-    const prevMangroveTime = this.mangroveTime;
-    const prevCanalTime = this.canalTime;
     this.environment = s.environment ?? "sea";
-    this.mangroveTime = s.mangroveTime ?? "cycle";
-    this.canalTime = s.canalTime ?? "cycle";
     this.screenShakeEnabled = s.screenShake;
     this.touchControl = s.touchControl;
     this.haptics = s.haptics;
@@ -1381,12 +1365,7 @@ export class GameEngine {
       this.setBoatLevel(s.boatLevel);
     }
 
-    if (
-      this.state === "menu" ||
-      prevEnv !== this.environment ||
-      prevMangroveTime !== this.mangroveTime ||
-      prevCanalTime !== this.canalTime
-    ) {
+    if (this.state === "menu" || prevEnv !== this.environment) {
       this.syncEnvironmentVisuals(this.state === "menu" && prevEnv !== this.environment);
     }
 
@@ -1403,26 +1382,10 @@ export class GameEngine {
   }
 
   /** Switch the live 3D menu preview environment (e.g., on Home or Mode Selection hover/reveal). */
-  previewEnvironment(
-    env: EnvironmentMode,
-    snap = false,
-    mangroveTime?: MangroveTimeMode,
-    canalTime?: CanalTimeMode,
-  ) {
+  previewEnvironment(env: EnvironmentMode, snap = false) {
     if (this.state !== "menu") return;
-    const nextMangrove = mangroveTime ?? this.mangroveTime;
-    const nextCanal = canalTime ?? this.canalTime;
-    if (
-      this.environment === env &&
-      this.mangroveTime === nextMangrove &&
-      this.canalTime === nextCanal &&
-      !snap
-    ) {
-      return;
-    }
+    if (this.environment === env && !snap) return;
     this.environment = env;
-    this.mangroveTime = nextMangrove;
-    this.canalTime = nextCanal;
     this.syncEnvironmentVisuals(snap);
   }
 
@@ -4745,7 +4708,7 @@ export class GameEngine {
       cf.active = false;
       cf.rig.group.visible = false;
     }
-    const startArea = resolveAreaKey(this.environment, 0, this.mangroveTime, this.canalTime);
+    const startArea = resolveAreaKey(this.environment, 0);
     this.currentBiome = startArea.key;
     this.currentBiomeName = startArea.cfg.name;
     this.lastBiomeAnnounced = startArea.key;
@@ -5419,7 +5382,7 @@ export class GameEngine {
     }
 
     // ---------- biomes & atmosphere ----------
-    const resolvedArea = resolveAreaKey(this.environment, distMeters, this.mangroveTime, this.canalTime);
+    const resolvedArea = resolveAreaKey(this.environment, distMeters);
     if (this.state === "playing" && resolvedArea.key !== this.lastBiomeAnnounced) {
       this.lastBiomeAnnounced = resolvedArea.key;
       this.currentBiome = resolvedArea.key;
@@ -5431,8 +5394,6 @@ export class GameEngine {
     const tb = resolveAreaKey(
       this.environment,
       this.state === "playing" ? distMeters : 0,
-      this.mangroveTime,
-      this.canalTime,
     ).cfg;
     const bLerp = Math.min(1, dt * 1.5);
     U.uHorizon.value.lerp(tb.horizon, bLerp);

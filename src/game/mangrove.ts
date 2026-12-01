@@ -212,7 +212,7 @@ function buildFoliageLobeGeo(
   sz: number,
   seed: number,
 ): THREE.BufferGeometry {
-  const g = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
+  const g = new THREE.IcosahedronGeometry(1, 1);
   const pos = g.getAttribute("position") as THREE.BufferAttribute;
   const col = new Float32Array(pos.count * 3);
 
@@ -927,7 +927,7 @@ export function makeMudbankIsletGeometry(seed = 63.9): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
   // Elongated muddy bank mound (width ~5.4m, length ~15m along Z)
-  const bankGeo = new THREE.IcosahedronGeometry(1, 3).toNonIndexed();
+  const bankGeo = new THREE.IcosahedronGeometry(1, 3);
   const bPos = bankGeo.getAttribute("position") as THREE.BufferAttribute;
   const bCol = new Float32Array(bPos.count * 3);
   for (let i = 0; i < bPos.count; i++) {
