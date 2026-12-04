@@ -7,6 +7,7 @@ import { BOAT_SPECS, type BoatLevel } from "./game/boatSkins";
 import { COMBO_WINDOW, GameEngine } from "./game/engine";
 import type { AlertData, GameState, PopupData, RunStats } from "./game/engine";
 import { GameAudio } from "./game/audio";
+import { previewManager } from "./game/previewRenderer";
 import { APP_BUILD_VERSION, applyAppUpdate, checkForAppUpdate, type UpdateInfo } from "./game/updater";
 import {
   MANGROVE_UNLOCK_COST,
@@ -526,6 +527,7 @@ export default function App() {
       },
     });
     engineRef.current = engine;
+    previewManager.warmUp();
 
     const unlock = () => {
       audioRef.current?.ensure();
@@ -628,6 +630,7 @@ export default function App() {
       window.clearTimeout(alertTimer.current);
       window.clearTimeout(boatLackTimer.current);
       for (const tid of unlockTimers.current) window.clearTimeout(tid);
+      previewManager.cancelWarmUp();
       engine.dispose();
       engineRef.current = null;
     };

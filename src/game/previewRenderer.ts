@@ -1100,14 +1100,13 @@ function buildSeaPreviewScene(
     uFlash: { value: 0 },
   };
   const hillMat = makeHillMaterial(hillUniforms);
-  const hillGeoL = makeHillTerrainGeometry(3.3, { quality: "low" });
-  const hillGeoR = makeHillTerrainGeometry(8.1, { quality: "low" });
-  const hillL = new THREE.Mesh(hillGeoL, hillMat);
+  const hillGeo = makeHillTerrainGeometry(3.3, { quality: "low" });
+  const hillL = new THREE.Mesh(hillGeo, hillMat);
   hillL.scale.x = -1;
   hillL.position.z = -310;
   hillL.frustumCulled = false;
-  const hillR = new THREE.Mesh(hillGeoR, hillMat);
-  hillR.position.z = -310;
+  const hillR = new THREE.Mesh(hillGeo, hillMat);
+  hillR.position.z = -380;
   hillR.frustumCulled = false;
   const ring = new THREE.Mesh(makeMountainRingGeometry(), makeMountainRingMaterial(hillUniforms));
   ring.frustumCulled = false;
@@ -1909,21 +1908,34 @@ interface TargetEntry {
   yawOffset: number;
 }
 
+interface PreviewTextures {
+  wood: THREE.CanvasTexture;
+  deck: THREE.CanvasTexture;
+  cloth: THREE.CanvasTexture;
+  bark: THREE.CanvasTexture;
+  glow: THREE.Texture;
+}
+
+type PreviewRigKey = "sea" | "mangrove" | "canal" | "boat1" | "boat2" | "boat3";
+
 class PreviewManager {
   private renderer: THREE.WebGLRenderer | null = null;
+  private textures: PreviewTextures | null = null;
   private seaRig: PreviewSceneRig | null = null;
   private mangroveRig: PreviewSceneRig | null = null;
   private canalRig: PreviewSceneRig | null = null;
   private boatRigs: Partial<Record<BoatLevel, PreviewSceneRig>> = {};
   private targets = new Map<HTMLCanvasElement, TargetEntry>();
   private raf = 0;
+  private warmTimer = 0;
+  private warmStep = 0;
   private lastDraw = 0;
   private t0 = performance.now();
   private failed = false;
 
-  private ensureInit(): boolean {
+  private ensureRenderer(): boolean {
     if (this.failed) return false;
-    if (this.renderer) return true;
+    if (this.renderer && this.textures) return true;
 
     try {
       const offscreen = document.createElement("canvas");
@@ -1938,22 +1950,84 @@ class PreviewManager {
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.renderer = renderer;
 
-      const woodTex = makeDetailedWoodTexture();
-      const deckTex = makeDeckTexture();
-      const clothTex = makeDetailedClothTexture();
-      const barkTex = makeMangroveBarkTexture();
-      const glowTex = makeGlowSpriteTex();
-
-      this.seaRig = buildSeaPreviewScene(woodTex, deckTex, clothTex, glowTex);
-      this.mangroveRig = buildMangrovePreviewScene(woodTex, deckTex, clothTex, barkTex, glowTex);
-      this.canalRig = buildCanalPreviewScene(woodTex, deckTex, clothTex, glowTex);
-      this.boatRigs[1] = buildBoatShowcaseScene(1, glowTex);
-      this.boatRigs[2] = buildBoatShowcaseScene(2, glowTex);
-      this.boatRigs[3] = buildBoatShowcaseScene(3, glowTex);
+      this.textures = {
+        wood: makeDetailedWoodTexture(),
+        deck: makeDeckTexture(),
+        cloth: makeDetailedClothTexture(),
+        bark: makeMangroveBarkTexture(),
+        glow: makeGlowSpriteTex(),
+      };
       return true;
     } catch {
       this.failed = true;
       return false;
+    }
+  }
+
+  private getRig(key: PreviewRigKey): PreviewSceneRig | null {
+    switch (key) {
+      case "sea":
+        return this.seaRig;
+      case "mangrove":
+        return this.mangroveRig;
+      case "canal":
+        return this.canalRig;
+      case "boat1":
+        return this.boatRigs[1] ?? null;
+      case "boat2":
+        return this.boatRigs[2] ?? null;
+      case "boat3":
+        return this.boatRigs[3] ?? null;
+    }
+  }
+
+  private ensureRig(key: PreviewRigKey): PreviewSceneRig | null {
+    const existing = this.getRig(key);
+    if (existing) return existing;
+    if (!this.ensureRenderer() || !this.renderer || !this.textures) return null;
+
+    const { wood, deck, cloth, bark, glow } = this.textures;
+    let rig: PreviewSceneRig;
+    if (key === "sea") {
+      rig = buildSeaPreviewScene(wood, deck, cloth, glow);
+      this.seaRig = rig;
+    } else if (key === "mangrove") {
+      rig = buildMangrovePreviewScene(wood, deck, cloth, bark, glow);
+      this.mangroveRig = rig;
+    } else if (key === "canal") {
+      rig = buildCanalPreviewScene(wood, deck, cloth, glow);
+      this.canalRig = rig;
+    } else {
+      const level = (key === "boat2" ? 2 : key === "boat3" ? 3 : 1) as BoatLevel;
+      rig = buildBoatShowcaseScene(level, glow);
+      this.boatRigs[level] = rig;
+    }
+    this.renderer.compile(rig.scene, rig.camera);
+    return rig;
+  }
+
+  /** Pre-warm WebGL preview cards across staggered idle slices while on the Home screen. */
+  warmUp() {
+    if (this.failed || this.warmTimer || this.warmStep >= 4) return;
+    const stepDelay = this.warmStep === 0 ? 380 : 90;
+    this.warmTimer = window.setTimeout(() => {
+      this.warmTimer = 0;
+      if (this.failed) return;
+      if (this.warmStep === 0) this.ensureRenderer();
+      else if (this.warmStep === 1) this.ensureRig("sea");
+      else if (this.warmStep === 2) this.ensureRig("mangrove");
+      else if (this.warmStep === 3) this.ensureRig("canal");
+      this.warmStep++;
+      if (this.warmStep < 4 && !this.targets.size) {
+        this.warmUp();
+      }
+    }, stepDelay);
+  }
+
+  cancelWarmUp() {
+    if (this.warmTimer) {
+      window.clearTimeout(this.warmTimer);
+      this.warmTimer = 0;
     }
   }
 
@@ -1962,16 +2036,18 @@ class PreviewManager {
     mode: EnvironmentMode,
     locked: boolean,
   ) {
+    this.cancelWarmUp();
     this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0 });
-    if (!this.raf && this.ensureInit()) {
+    if (!this.raf && this.ensureRenderer()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
     }
   }
 
   registerBoat(canvas: HTMLCanvasElement, level: BoatLevel, locked: boolean, yawOffset = 0) {
+    this.cancelWarmUp();
     this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset });
-    if (!this.raf && this.ensureInit()) {
+    if (!this.raf && this.ensureRenderer()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
     }
@@ -2006,6 +2082,7 @@ class PreviewManager {
 
     const t = (now - this.t0) * 0.001;
     const renderer = this.renderer;
+    let builtThisFrame = false;
 
     for (const entry of this.targets.values()) {
       const { canvas, kind, mode, level, locked, yawOffset } = entry;
@@ -2016,14 +2093,20 @@ class PreviewManager {
       const ctx = canvas.getContext("2d");
       if (!ctx) continue;
 
-      const rig =
+      const key: PreviewRigKey =
         kind === "boat"
-          ? this.boatRigs[level]
+          ? (`boat${level}` as PreviewRigKey)
           : mode === "sea"
-          ? this.seaRig
+          ? "sea"
           : mode === "canal"
-          ? this.canalRig
-          : this.mangroveRig;
+          ? "canal"
+          : "mangrove";
+      let rig = this.getRig(key);
+      if (!rig) {
+        if (builtThisFrame) continue;
+        rig = this.ensureRig(key);
+        builtThisFrame = true;
+      }
       if (!rig) continue;
 
       if (renderer.domElement.width !== w || renderer.domElement.height !== h) {
