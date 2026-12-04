@@ -7,7 +7,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { GameAudio } from "./audio";
 import { addBoatDecor, BOAT_SPECS, makeBoatSkin, makeHullShape, sailPlan, type BoatLevel } from "./boatSkins";
 import {
@@ -1006,6 +1006,13 @@ export class GameEngine {
   private coreAmt = 0;
 
   // pools
+  private wispCoreAmberMat!: THREE.MeshStandardMaterial;
+  private wispCoreTealMat!: THREE.MeshStandardMaterial;
+  private wispHaloAmberMat!: THREE.SpriteMaterial;
+  private wispHaloTealMat!: THREE.SpriteMaterial;
+  private rockFoamMat!: THREE.MeshBasicMaterial;
+  private mineBeaconMats: THREE.MeshStandardMaterial[] = [];
+  private mineHaloMats: THREE.SpriteMaterial[] = [];
   private wisps: Wisp[] = [];
   private rocks: Rock[] = [];
   private mines: Mine[] = [];
@@ -2646,30 +2653,43 @@ export class GameEngine {
   /* ================= build: pools ================= */
 
   private buildPools(glowTex: THREE.Texture) {
-    // --- wisps ---
+    // --- wisps (shared amber & teal material pairs instead of 80 per-instance materials) ---
     const coreGeo = new THREE.IcosahedronGeometry(0.17, 1);
+    this.wispCoreAmberMat = new THREE.MeshStandardMaterial({
+      color: 0x120c04,
+      emissive: new THREE.Color().copy(C.amber),
+      emissiveIntensity: 2.2,
+      roughness: 0.35,
+      fog: false,
+    });
+    this.wispCoreTealMat = new THREE.MeshStandardMaterial({
+      color: 0x120c04,
+      emissive: new THREE.Color().copy(C.teal),
+      emissiveIntensity: 2.2,
+      roughness: 0.35,
+      fog: false,
+    });
+    this.wispHaloAmberMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: new THREE.Color().copy(C.amber),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.92,
+      fog: false,
+    });
+    this.wispHaloTealMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: new THREE.Color().copy(C.teal),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.92,
+      fog: false,
+    });
     for (let i = 0; i < 40; i++) {
-      const core = new THREE.Mesh(
-        coreGeo,
-        new THREE.MeshStandardMaterial({
-          color: 0x120c04,
-          emissive: new THREE.Color().copy(C.amber),
-          emissiveIntensity: 2.2,
-          roughness: 0.35,
-          fog: false,
-        }),
-      );
-      const halo = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          color: new THREE.Color().copy(C.amber),
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          transparent: true,
-          opacity: 0.92,
-          fog: false,
-        }),
-      );
+      const core = new THREE.Mesh(coreGeo, this.wispCoreAmberMat);
+      const halo = new THREE.Sprite(this.wispHaloAmberMat);
       halo.scale.setScalar(2.8);
       const group = new THREE.Group();
       group.add(core, halo);
@@ -2711,6 +2731,13 @@ export class GameEngine {
     const foamTex = makeFoamRingTexture();
     const foamGeo = new THREE.PlaneGeometry(1, 1);
     foamGeo.rotateX(-Math.PI / 2);
+    this.rockFoamMat = new THREE.MeshBasicMaterial({
+      map: foamTex,
+      color: new THREE.Color(0.85, 0.94, 0.96),
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
     for (let i = 0; i < 24; i++) {
       const g = new THREE.Group();
       const body = new THREE.Mesh(this.rockGeos[i % this.rockGeos.length], rockMat);
@@ -2718,16 +2745,7 @@ export class GameEngine {
       snagBody.visible = false;
       const pilingBody = new THREE.Mesh(pilingGeos[i % pilingGeos.length], canalObstacleMat);
       pilingBody.visible = false;
-      const foam = new THREE.Mesh(
-        foamGeo,
-        new THREE.MeshBasicMaterial({
-          map: foamTex,
-          color: new THREE.Color(0.85, 0.94, 0.96),
-          transparent: true,
-          opacity: 0.82,
-          depthWrite: false,
-        }),
-      );
+      const foam = new THREE.Mesh(foamGeo, this.rockFoamMat);
       g.add(body, snagBody, pilingBody, foam);
       g.visible = false;
       this.scene.add(g);
@@ -2778,39 +2796,41 @@ export class GameEngine {
       [0.72, 0.65, -0.72],
       [-0.72, 0.65, -0.72],
     ];
-    for (let i = 0; i < 10; i++) {
-      const g = new THREE.Group();
-      const body = new THREE.Group();
-      const mineShell = new THREE.Group();
-      mineShell.add(new THREE.Mesh(sphereGeo, ironMat));
-      for (const [dx, dy, dz] of hornDirs) {
-        const dir = new THREE.Vector3(dx, dy, dz).normalize();
-        const horn = new THREE.Mesh(hornGeo, rustMat);
-        horn.position.copy(dir).multiplyScalar(0.76);
-        horn.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-        mineShell.add(horn);
-      }
-      const chain = new THREE.Mesh(chainGeo, rustMat);
-      chain.position.y = -1.1;
-      mineShell.add(chain);
+    // Merge the 9 horns and mooring chain once into a single shared rust geometry (cuts 90 meshes)
+    const mineRustParts: THREE.BufferGeometry[] = [];
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const partQuat = new THREE.Quaternion();
+    const partMat4 = new THREE.Matrix4();
+    const partScale = new THREE.Vector3(1, 1, 1);
+    for (const [dx, dy, dz] of hornDirs) {
+      const dir = new THREE.Vector3(dx, dy, dz).normalize();
+      partQuat.setFromUnitVectors(upVec, dir);
+      partMat4.compose(dir.multiplyScalar(0.76), partQuat, partScale);
+      const hg = hornGeo.clone();
+      hg.applyMatrix4(partMat4);
+      mineRustParts.push(hg);
+    }
+    const chClone = chainGeo.clone();
+    chClone.translate(0, -1.1, 0);
+    mineRustParts.push(chClone);
+    const mergedMineRustGeo = mergeGeometries(mineRustParts, false);
+    for (const pg of mineRustParts) pg.dispose();
+    hornGeo.dispose();
+    chainGeo.dispose();
 
-      const tangleBody = new THREE.Group();
-      tangleBody.add(new THREE.Mesh(tangleGeo, tangleMat));
-      tangleBody.visible = false;
-
-      const canalBuoyBody = new THREE.Mesh(canalBuoyGeo, canalObstacleMat);
-      canalBuoyBody.visible = false;
-
-      const beaconMat = new THREE.MeshStandardMaterial({
-        color: 0xff1a10,
-        emissive: new THREE.Color(1.0, 0.15, 0.08),
-        emissiveIntensity: 4.8,
-        roughness: 0.2,
-        fog: false,
-      });
-      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
-      beacon.position.y = 0.96;
-      const halo = new THREE.Sprite(
+    this.mineBeaconMats = [];
+    this.mineHaloMats = [];
+    for (let b = 0; b < 3; b++) {
+      this.mineBeaconMats.push(
+        new THREE.MeshStandardMaterial({
+          color: 0xff1a10,
+          emissive: new THREE.Color(1.0, 0.15, 0.08),
+          emissiveIntensity: 4.8,
+          roughness: 0.2,
+          fog: false,
+        }),
+      );
+      this.mineHaloMats.push(
         new THREE.SpriteMaterial({
           map: glowTex,
           color: new THREE.Color(1.0, 0.18, 0.10),
@@ -2821,6 +2841,29 @@ export class GameEngine {
           fog: false,
         }),
       );
+    }
+
+    for (let i = 0; i < 10; i++) {
+      const g = new THREE.Group();
+      const body = new THREE.Group();
+      const mineShell = new THREE.Group();
+      mineShell.add(new THREE.Mesh(sphereGeo, ironMat));
+      if (mergedMineRustGeo) {
+        mineShell.add(new THREE.Mesh(mergedMineRustGeo, rustMat));
+      }
+
+      const tangleBody = new THREE.Group();
+      tangleBody.add(new THREE.Mesh(tangleGeo, tangleMat));
+      tangleBody.visible = false;
+
+      const canalBuoyBody = new THREE.Mesh(canalBuoyGeo, canalObstacleMat);
+      canalBuoyBody.visible = false;
+
+      const bucket = i % this.mineBeaconMats.length;
+      const beaconMat = this.mineBeaconMats[bucket];
+      const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+      beacon.position.y = 0.96;
+      const halo = new THREE.Sprite(this.mineHaloMats[bucket]);
       halo.scale.setScalar(2.4);
       halo.position.y = 0.96;
       body.add(mineShell, tangleBody, canalBuoyBody, beacon, halo);
@@ -2934,48 +2977,44 @@ export class GameEngine {
       });
     }
 
-    // --- star jellies ---
+    // --- star jellies (shared geometry & materials across pooled instances) ---
+    const jellyDomeGeo = new THREE.SphereGeometry(1.15, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+    const jellyDomeMat = new THREE.MeshStandardMaterial({
+      color: 0x0d3f42,
+      emissive: new THREE.Color(0.3, 0.85, 1.0),
+      emissiveIntensity: 2.2,
+      transparent: true,
+      opacity: 0.92,
+      roughness: 0.3,
+      fog: false,
+    });
+    const jellyGlowMat = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: new THREE.Color(0.3, 0.85, 1.0),
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.55,
+      fog: false,
+    });
+    const jellyTentacleMat = new THREE.LineBasicMaterial({
+      color: new THREE.Color(0.5, 1.2, 1.5),
+      transparent: true,
+      opacity: 0.6,
+      fog: false,
+    });
     for (let i = 0; i < 2; i++) {
       const g = new THREE.Group();
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(1.15, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-        new THREE.MeshStandardMaterial({
-          color: 0x0d3f42,
-          emissive: new THREE.Color(0.3, 0.85, 1.0),
-          emissiveIntensity: 2.2,
-          transparent: true,
-          opacity: 0.92,
-          roughness: 0.3,
-          fog: false,
-        }),
-      );
+      const dome = new THREE.Mesh(jellyDomeGeo, jellyDomeMat);
       dome.scale.y = 0.78;
-      const glow = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: glowTex,
-          color: new THREE.Color(0.3, 0.85, 1.0),
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          transparent: true,
-          opacity: 0.55,
-          fog: false,
-        }),
-      );
+      const glow = new THREE.Sprite(jellyGlowMat);
       glow.scale.setScalar(5.2);
       g.add(dome, glow);
       const tentacles: THREE.Line[] = [];
       for (let k = 0; k < 6; k++) {
         const tg = new THREE.BufferGeometry();
         tg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6 * 3), 3));
-        const line = new THREE.Line(
-          tg,
-          new THREE.LineBasicMaterial({
-            color: new THREE.Color(0.5, 1.2, 1.5),
-            transparent: true,
-            opacity: 0.6,
-            fog: false,
-          }),
-        );
+        const line = new THREE.Line(tg, jellyTentacleMat);
         line.frustumCulled = false;
         g.add(line);
         tentacles.push(line);
@@ -2985,10 +3024,11 @@ export class GameEngine {
       this.jellies.push({ group: g, tentacles, x: 0, z: 0, phase: Math.random() * 8, active: false });
     }
 
-    // --- ripple rings ---
+    // --- ripple rings (single shared RingGeometry across all MAX_RINGS) ---
+    const ringGeo = new THREE.RingGeometry(0.55, 0.72, 36);
     for (let i = 0; i < MAX_RINGS; i++) {
       const mesh = new THREE.Mesh(
-        new THREE.RingGeometry(0.55, 0.72, 36),
+        ringGeo,
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(0.55, 0.6, 0.6),
           transparent: true,
@@ -4215,9 +4255,8 @@ export class GameEngine {
     w.phase = Math.random() * 10;
     w.teal = forceTeal !== undefined ? forceTeal : Math.random() < 0.22;
     w.group.visible = true;
-    const col = w.teal ? C.teal : C.amber;
-    (w.core.material as THREE.MeshStandardMaterial).emissive.copy(col);
-    (w.halo.material as THREE.SpriteMaterial).color.copy(col);
+    w.core.material = w.teal ? this.wispCoreTealMat : this.wispCoreAmberMat;
+    w.halo.material = w.teal ? this.wispHaloTealMat : this.wispHaloAmberMat;
     w.core.scale.setScalar(w.teal ? 0.85 : 1);
     return w;
   }
@@ -4292,7 +4331,7 @@ export class GameEngine {
     r.pilingBody.rotation.y = yaw;
     r.pilingBody.scale.set(s * 0.92, s * (0.9 + Math.random() * 0.25), s * 0.92);
     r.pilingBody.position.y = -0.05;
-    (r.foam.material as THREE.MeshBasicMaterial).color.setRGB(
+    this.rockFoamMat.color.setRGB(
       isMangrove ? 0.45 : isCanal ? 0.72 : 0.85,
       isMangrove ? 0.75 : isCanal ? 0.84 : 0.94,
       isMangrove ? 0.70 : isCanal ? 0.88 : 0.96,
@@ -4352,18 +4391,19 @@ export class GameEngine {
       target.shellBody.visible = !isMangrove && !isCanal;
       target.tangleBody.visible = isMangrove;
       target.canalBuoyBody.visible = isCanal;
-      target.beacon.color.setHex(isMangrove ? 0xff4d28 : isCanal ? 0xff3b1f : 0xff1a10);
-      target.beacon.emissive.setRGB(
-        1.0,
-        isMangrove ? 0.28 : isCanal ? 0.24 : 0.15,
-        isMangrove ? 0.14 : isCanal ? 0.10 : 0.08,
-      );
-      (target.halo.material as THREE.SpriteMaterial).color.setRGB(
-        1.0,
-        isMangrove ? 0.30 : isCanal ? 0.26 : 0.18,
-        isMangrove ? 0.14 : isCanal ? 0.12 : 0.10,
-      );
     };
+    const beaconHex = isMangrove ? 0xff4d28 : isCanal ? 0xff3b1f : 0xff1a10;
+    const emG = isMangrove ? 0.28 : isCanal ? 0.24 : 0.15;
+    const emB = isMangrove ? 0.14 : isCanal ? 0.10 : 0.08;
+    const haloG = isMangrove ? 0.30 : isCanal ? 0.26 : 0.18;
+    const haloB = isMangrove ? 0.14 : isCanal ? 0.12 : 0.10;
+    for (const bm of this.mineBeaconMats) {
+      bm.color.setHex(beaconHex);
+      bm.emissive.setRGB(1.0, emG, emB);
+    }
+    for (const hm of this.mineHaloMats) {
+      hm.color.setRGB(1.0, haloG, haloB);
+    }
 
     const z = this.boat.position.z - (100 + Math.random() * 28);
     const x = clamp(
@@ -6035,7 +6075,7 @@ export class GameEngine {
       const sy = this.surf(r.x, r.z);
       r.foam.position.y = sy + 0.1;
       r.foam.rotation.y += dt * 0.25;
-      (r.foam.material as THREE.MeshBasicMaterial).opacity = 0.62 + Math.sin(this.t * 1.7 + r.x) * 0.2;
+      r.foam.scale.setScalar(r.s * (3.45 + 0.16 * Math.sin(this.t * 1.7 + r.x)));
       if (!playing) continue;
       const dz = r.z - bz;
       const dx = Math.abs(r.x - bx);
@@ -6049,6 +6089,11 @@ export class GameEngine {
     }
 
     // ---------- sea mines ----------
+    for (let b = 0; b < this.mineBeaconMats.length; b++) {
+      const bPulse = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(this.t * 5.2 + b * 2.1), 2);
+      this.mineBeaconMats[b].emissiveIntensity = 1.4 + bPulse * 3.8;
+      this.mineHaloMats[b].opacity = 0.4 + bPulse * 0.55;
+    }
     for (const m of this.mines) {
       if (!m.active) continue;
       if (m.z > behind) {
@@ -6062,8 +6107,6 @@ export class GameEngine {
       m.body.rotation.x = Math.cos(this.t * 1.3 + m.phase) * 0.18;
       m.body.rotation.y += dt * 0.4;
       const pulse = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(this.t * 5.2 + m.phase), 2);
-      m.beacon.emissiveIntensity = 1.4 + pulse * 3.8;
-      (m.halo.material as THREE.SpriteMaterial).opacity = 0.4 + pulse * 0.55;
       m.halo.scale.setScalar(1.8 + pulse * 1.1);
       if (!playing) continue;
       const dist = Math.hypot(m.x - bx, m.z - bz);
