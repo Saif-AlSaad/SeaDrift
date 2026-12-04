@@ -69,6 +69,7 @@ const fbm = (x: number, y: number, z: number) =>
 /** Collects geometry into four render buckets, baking vertex colours. */
 class Kit {
   parts: Record<Bucket, THREE.BufferGeometry[]> = { solid: [], glow: [], crystal: [], ghost: [] };
+  constructor(private mats?: SeaMaterials) {}
 
   add(bucket: Bucket, g: THREE.BufferGeometry, m: THREE.Matrix4 | null, col: RGB | ColFn) {
     const geo = g.index ? g.toNonIndexed() : g.clone();
@@ -142,7 +143,7 @@ class Kit {
 
   group(): THREE.Group {
     const out = new THREE.Group();
-    const mats = seaMaterials();
+    const mats = this.mats ?? createSeaMaterials();
     (Object.keys(this.parts) as Bucket[]).forEach((k) => {
       if (!this.parts[k].length) return;
       const merged = mergeGeometries(this.parts[k], false);
@@ -158,23 +159,29 @@ class Kit {
   }
 }
 
-interface SeaMats {
+export interface SeaMaterials {
   solid: THREE.MeshStandardMaterial;
   glow: THREE.MeshBasicMaterial;
   crystal: THREE.MeshStandardMaterial;
   ghost: THREE.MeshBasicMaterial;
 }
-let _mats: SeaMats | null = null;
-function seaMaterials(): SeaMats {
-  if (!_mats) {
-    _mats = {
-      solid: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.04, flatShading: true }),
-      glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
-      crystal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.3, emissive: new THREE.Color("#2a86a8"), emissiveIntensity: 0.6, flatShading: true }),
-      ghost: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }),
-    };
-  }
-  return _mats;
+
+/** Create per-renderer shared Sea landmark materials so disposing one renderer never invalidates another. */
+export function createSeaMaterials(): SeaMaterials {
+  return {
+    solid: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.04, flatShading: true }),
+    glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    crystal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.3, emissive: new THREE.Color("#2a86a8"), emissiveIntensity: 0.6, flatShading: true }),
+    ghost: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }),
+  };
+}
+
+/** Dispose a SeaMaterials bundle created by createSeaMaterials(). */
+export function disposeSeaMaterials(mats: SeaMaterials): void {
+  mats.solid.dispose();
+  mats.glow.dispose();
+  mats.crystal.dispose();
+  mats.ghost.dispose();
 }
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -184,8 +191,8 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /* ================================================================== */
 
 /** 28 m-wide natural arch with mossy crown, stacks, stalactites and a string of glowing lanterns. */
-export function makeSeaArchGroup(seed = 3.1): THREE.Group {
-  const k = new Kit();
+export function makeSeaArchGroup(seed = 3.1, mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   const r = seededRand(seed);
   const rock = hex("#38444f"), rockHi = hex("#8f9a94"), moss = hex("#52803f"), wet = hex("#1b262c"), warm = hex("#c9916a"), guano = hex("#d9d6c8");
   const colRock: ColFn = (x, y, z, _nx, ny) => {
@@ -237,8 +244,8 @@ export function makeSeaArchGroup(seed = 3.1): THREE.Group {
 /* ================================================================== */
 
 /** Itsukushima-style gate: 16 m gap, raked pillars, curved kasagi, plaque and paper lanterns. */
-export function makeToriiGateGroup(): THREE.Group {
-  const k = new Kit();
+export function makeToriiGateGroup(mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   const red = hex("#c9301c"), redD = hex("#8f2113"), black = hex("#17171b"), gold = hex("#d6a93a"), stone = hex("#4a4a48"), wet = hex("#243530");
   const PX = 8, PH = 13;
   const redCol: ColFn = (_x, y) => mixC(mixC(red, redD, clamp(1 - (y - 0.5) / 5, 0, 0.5)), wet, clamp((1.2 - y) / 1.0, 0, 0.8));
@@ -314,8 +321,8 @@ function branchCoral(k: Kit, r: () => number, base: THREE.Vector3, dir: THREE.Ve
 }
 
 /** Shoal of branching, brain, fan and tube corals with bioluminescent tips and a glowing giant clam. */
-export function makeCoralReefGroup(seed = 6.4): THREE.Group {
-  const k = new Kit();
+export function makeCoralReefGroup(seed = 6.4, mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   const r = seededRand(seed);
   const sand = hex("#c8b48c"), reefRock = hex("#5d5a58"), wet = hex("#3b4a46");
   const baseCol: ColFn = (_x, y, _z, _nx, ny) => mixC(mixC(reefRock, sand, clamp(ny, 0, 1) * 0.8), wet, clamp((0.3 - y) / 1.2, 0, 0.8));
@@ -374,8 +381,8 @@ export function makeCoralReefGroup(seed = 6.4): THREE.Group {
 /* 4. FLOATING LANTERN — drifting paper lantern on a lily pad          */
 /* ================================================================== */
 
-export function makeFloatingLanternGroup(): THREE.Group {
-  const k = new Kit();
+export function makeFloatingLanternGroup(mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   k.add("solid", new THREE.CylinderGeometry(0.62, 0.7, 0.1, 10), new THREE.Matrix4().makeTranslation(0, 0.04, 0), hex("#3e6a3a"));
   k.add("solid", new THREE.CylinderGeometry(0.34, 0.38, 0.1, 8), new THREE.Matrix4().makeTranslation(0, 0.14, 0), hex("#2a1c12"));
   k.add("glow", new THREE.CylinderGeometry(0.32, 0.3, 0.55, 8), new THREE.Matrix4().makeTranslation(0, 0.46, 0), (_x, y) => mixC(hex("#ff9a3c"), hex("#ffe0a0"), 1 - Math.abs(y - 0.46) / 0.3));
@@ -387,8 +394,8 @@ export function makeFloatingLanternGroup(): THREE.Group {
 /* 5. CRYSTAL SPIRES — luminous abyss crystals on a dark stack         */
 /* ================================================================== */
 
-export function makeCrystalSpiresGroup(seed = 9.7): THREE.Group {
-  const k = new Kit();
+export function makeCrystalSpiresGroup(seed = 9.7, mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   const r = seededRand(seed);
   const basalt = hex("#1c2230"), basaltHi = hex("#3b4660"), wet = hex("#0e141c");
   k.blob("solid", 0, 0.8, 0, 7.0, 3.2, 6.4, seed, (x, y, z, _nx, ny) => mixC(mixC(basalt, basaltHi, clamp(ny, 0, 1) * 0.6 + fbm(x * 0.3, y * 0.3, z * 0.3) * 0.3), wet, clamp((0.8 - y) / 1.2, 0, 0.8)), 0.3, 2);
@@ -431,8 +438,8 @@ export function makeCrystalSpiresGroup(seed = 9.7): THREE.Group {
 /* 6. SUNKEN TEMPLE — processional avenue of drowned columns           */
 /* ================================================================== */
 
-export function makeSunkenTempleGroup(seed = 5.3): THREE.Group {
-  const k = new Kit();
+export function makeSunkenTempleGroup(seed = 5.3, mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   const r = seededRand(seed);
   const sandstone = hex("#aaa088"), alga = hex("#35593a"), wet = hex("#1e3a38"), rune = hex("#6fe6ff"), dark = hex("#3b3830");
   const stoneCol: ColFn = (_x, y, _z, _nx, ny) => {
@@ -495,8 +502,8 @@ export function makeSunkenTempleGroup(seed = 5.3): THREE.Group {
 /* 7. WHALE RIBS — sail through the ribcage of a leviathan             */
 /* ================================================================== */
 
-export function makeWhaleRibsGroup(seed = 2.6): THREE.Group {
-  const k = new Kit();
+export function makeWhaleRibsGroup(seed = 2.6, mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   const r = seededRand(seed);
   const bone = hex("#e4dcc6"), boneD = hex("#9a9078"), alga = hex("#3d6a4a"), wet = hex("#233a38"), teal = hex("#5ff0d0");
   const boneCol: ColFn = (x, y, z) => {
@@ -618,8 +625,8 @@ function sailGeo(w: number, h: number, seed: number, billow: number): THREE.Buff
 }
 
 /** ~22 m galleon, listing 10 degrees, with a lit stern gallery, snapped masts and tattered ghost sails. Place at |x| ~ 18. */
-export function makeGhostGalleonGroup(seed = 4.4): THREE.Group {
-  const k = new Kit();
+export function makeGhostGalleonGroup(seed = 4.4, mats?: SeaMaterials): THREE.Group {
+  const k = new Kit(mats);
   const r = seededRand(seed);
   const wood = hex("#34291f"), woodHi = hex("#5a4632"), alga = hex("#34594a"), wet = hex("#1b2c2c"), ghost = hex("#7fe8d0"), bone = hex("#c9c1aa");
   const hullCol: ColFn = (x, y, z) => {

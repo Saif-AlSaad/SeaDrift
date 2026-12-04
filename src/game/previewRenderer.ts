@@ -32,6 +32,8 @@ import {
   makeMountainRingMaterial,
 } from "./seaHills";
 import {
+  type SeaMaterials,
+  createSeaMaterials,
   makeCoralReefGroup,
   makeFloatingLanternGroup,
   makeSeaArchGroup,
@@ -1043,6 +1045,7 @@ function buildSeaPreviewScene(
   deckTex: THREE.CanvasTexture,
   clothTex: THREE.CanvasTexture,
   glowTex: THREE.Texture,
+  seaMats: SeaMaterials,
 ): PreviewSceneRig {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(44, 2, 0.3, 3400);
@@ -1114,12 +1117,12 @@ function buildSeaPreviewScene(
   scene.add(hillL, hillR, ring);
 
   // Featured Sea landmarks in preview bay (Sea Arch framing horizon + Coral Reef shoal + Lanterns)
-  const arch = makeSeaArchGroup(3.1);
+  const arch = makeSeaArchGroup(3.1, seaMats);
   arch.scale.setScalar(1.65);
   arch.position.set(-2, -0.35, -72);
   scene.add(arch);
 
-  const reef = makeCoralReefGroup(6.4);
+  const reef = makeCoralReefGroup(6.4, seaMats);
   reef.position.set(-24, -0.2, -34);
   reef.rotation.y = 0.6;
   scene.add(reef);
@@ -1130,7 +1133,7 @@ function buildSeaPreviewScene(
     { x: -15.5, z: -22.0, p: 3.1 },
     { x: 15.0, z: -26.0, p: 4.5 },
   ].map((spec) => {
-    const g = makeFloatingLanternGroup();
+    const g = makeFloatingLanternGroup(seaMats);
     g.position.set(spec.x, 0, spec.z);
     scene.add(g);
     return { g, spec };
@@ -1921,6 +1924,7 @@ type PreviewRigKey = "sea" | "mangrove" | "canal" | "boat1" | "boat2" | "boat3";
 class PreviewManager {
   private renderer: THREE.WebGLRenderer | null = null;
   private textures: PreviewTextures | null = null;
+  private seaMats: SeaMaterials | null = null;
   private seaRig: PreviewSceneRig | null = null;
   private mangroveRig: PreviewSceneRig | null = null;
   private canalRig: PreviewSceneRig | null = null;
@@ -1957,6 +1961,7 @@ class PreviewManager {
         bark: makeMangroveBarkTexture(),
         glow: makeGlowSpriteTex(),
       };
+      this.seaMats = createSeaMaterials();
       return true;
     } catch {
       this.failed = true;
@@ -1987,9 +1992,10 @@ class PreviewManager {
     if (!this.ensureRenderer() || !this.renderer || !this.textures) return null;
 
     const { wood, deck, cloth, bark, glow } = this.textures;
+    const seaMats = (this.seaMats ??= createSeaMaterials());
     let rig: PreviewSceneRig;
     if (key === "sea") {
-      rig = buildSeaPreviewScene(wood, deck, cloth, glow);
+      rig = buildSeaPreviewScene(wood, deck, cloth, glow, seaMats);
       this.seaRig = rig;
     } else if (key === "mangrove") {
       rig = buildMangrovePreviewScene(wood, deck, cloth, bark, glow);

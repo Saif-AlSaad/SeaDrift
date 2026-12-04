@@ -33,6 +33,9 @@ import {
   makeMountainRingMaterial,
 } from "./seaHills";
 import {
+  type SeaMaterials,
+  createSeaMaterials,
+  disposeSeaMaterials,
   makeCoralReefGroup,
   makeCrystalSpiresGroup,
   makeFloatingLanternGroup,
@@ -977,6 +980,7 @@ export class GameEngine {
   private canalFloats: CanalFloat[] = [];
 
   // boat
+  private seaMats?: SeaMaterials;
   private boat!: THREE.Group;
   private boatLevel: BoatLevel = 1;
   private glowTex?: THREE.Texture;
@@ -1544,14 +1548,53 @@ export class GameEngine {
         m.dispose();
       }
     }
-    this.renderer.dispose();
+
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    const disposedTexs = new Set<THREE.Texture>();
+    const texKeys = [
+      "map",
+      "alphaMap",
+      "aoMap",
+      "bumpMap",
+      "emissiveMap",
+      "envMap",
+      "lightMap",
+      "metalnessMap",
+      "normalMap",
+      "roughnessMap",
+      "specularMap",
+    ] as const;
+    const disposeMat = (m: THREE.Material) => {
+      if (disposedMats.has(m)) return;
+      disposedMats.add(m);
+      const anyMat = m as unknown as Record<string, unknown>;
+      for (const k of texKeys) {
+        const tex = anyMat[k];
+        if (tex instanceof THREE.Texture && !disposedTexs.has(tex)) {
+          disposedTexs.add(tex);
+          tex.dispose();
+        }
+      }
+      m.dispose();
+    };
+
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
+      if (m.geometry && !disposedGeos.has(m.geometry)) {
+        disposedGeos.add(m.geometry);
+        m.geometry.dispose();
+      }
       const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-      else if (mat) mat.dispose();
+      if (Array.isArray(mat)) mat.forEach(disposeMat);
+      else if (mat) disposeMat(mat);
     });
+    if (this.seaMats) disposeSeaMaterials(this.seaMats);
+    if (this.glowTex && !disposedTexs.has(this.glowTex)) {
+      disposedTexs.add(this.glowTex);
+      this.glowTex.dispose();
+    }
+    this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
@@ -2167,7 +2210,8 @@ export class GameEngine {
     this.seaGroup.add(this.seaMountainRing);
 
     // Instanced drifting paper lanterns lining the outer sea corridor edges
-    const lanternProto = makeFloatingLanternGroup();
+    const seaMats = (this.seaMats ??= createSeaMaterials());
+    const lanternProto = makeFloatingLanternGroup(seaMats);
     const lanternCount = this.isMobile ? 28 : 48;
     for (let i = 0; i < lanternCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
@@ -2209,15 +2253,15 @@ export class GameEngine {
         rockOnWater,
       });
     };
-    registerLandmark("arch", "dusk", makeSeaArchGroup(3.1), 1.85);
-    registerLandmark("torii", "dusk", makeToriiGateGroup(), 2.15);
-    registerLandmark("reef", "dusk", makeCoralReefGroup(6.4), 1.05);
-    registerLandmark("reef", "dusk", makeCoralReefGroup(11.2), 1.0);
-    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(9.7), 1.08);
-    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(4.4), 0.95);
-    registerLandmark("temple", "abyss", makeSunkenTempleGroup(5.3), 3.0);
-    registerLandmark("ribs", "graveyard", makeWhaleRibsGroup(2.6), 1.15);
-    registerLandmark("galleon", "graveyard", makeGhostGalleonGroup(4.4), 1.1, true);
+    registerLandmark("arch", "dusk", makeSeaArchGroup(3.1, seaMats), 1.85);
+    registerLandmark("torii", "dusk", makeToriiGateGroup(seaMats), 2.15);
+    registerLandmark("reef", "dusk", makeCoralReefGroup(6.4, seaMats), 1.05);
+    registerLandmark("reef", "dusk", makeCoralReefGroup(11.2, seaMats), 1.0);
+    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(9.7, seaMats), 1.08);
+    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(4.4, seaMats), 0.95);
+    registerLandmark("temple", "abyss", makeSunkenTempleGroup(5.3, seaMats), 3.0);
+    registerLandmark("ribs", "graveyard", makeWhaleRibsGroup(2.6, seaMats), 1.15);
+    registerLandmark("galleon", "graveyard", makeGhostGalleonGroup(4.4, seaMats), 1.1, true);
 
     this.seaGroup.visible = this.environment === "sea";
     this.scene.add(this.seaGroup);
@@ -2236,8 +2280,28 @@ export class GameEngine {
     this.buildBoat(this.glowTex, level);
     this.boat.position.copy(old.position);
     this.boat.rotation.copy(old.rotation);
+    const seenMats = new Set<THREE.Material>();
+    const seenTexs = new Set<THREE.Texture>();
+    const disposeBoatMat = (mat: THREE.Material) => {
+      if (seenMats.has(mat)) return;
+      seenMats.add(mat);
+      const anyMat = mat as unknown as Record<string, unknown>;
+      for (const k of ["map", "bumpMap", "emissiveMap", "roughnessMap"] as const) {
+        const tex = anyMat[k];
+        if (tex instanceof THREE.Texture && tex !== this.glowTex && !seenTexs.has(tex)) {
+          seenTexs.add(tex);
+          tex.dispose();
+        }
+      }
+      mat.dispose();
+    };
     old.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.geometry.dispose();
+      if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+        const mat = o.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach(disposeBoatMat);
+        else if (mat) disposeBoatMat(mat);
+      }
     });
   }
 
