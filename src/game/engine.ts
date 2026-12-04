@@ -833,6 +833,11 @@ interface Fish {
 export class GameEngine {
   state: GameState = "menu";
 
+  private static readonly CANAL_DEFAULT_LIGHT_DIR = new THREE.Vector3(60, 38, -30).normalize();
+  private static readonly MILESTONE_GOLD_COL = new THREE.Color("#facc15");
+  private static readonly MANGROVE_LEAF_COL = new THREE.Color("#295c38");
+  private static readonly MANGROVE_POLLEN_COL = new THREE.Color("#b4d4c2");
+
   private container: HTMLElement;
   private audio: GameAudio;
   private cb: EngineCallbacks;
@@ -950,6 +955,8 @@ export class GameEngine {
   private mPollenTimer = 0;
   private mAudioTimer = 2.5;
   private mDummy = new THREE.Object3D();
+  private mDirtyTrees: boolean[] = [];
+  private mDirtyArches: boolean[] = [];
   private mNextTreeZ = 20;
   private mNextArchZ = -10;
   private mBankScrapeCd = 0;
@@ -1049,6 +1056,7 @@ export class GameEngine {
   private pGrav!: Float32Array;
   private pDrag!: Float32Array;
   private pCount = 0;
+  private pWasActive = false;
 
   // weather
   private rain!: THREE.LineSegments;
@@ -1337,7 +1345,7 @@ export class GameEngine {
     }
     const startArea = resolveAreaKey(this.environment, 0);
     const cfg = startArea.cfg;
-    const initDir = isMangrove || isCanal ? (cfg.lightDir ?? (isCanal ? new THREE.Vector3(60, 38, -30).normalize() : moonDir())) : sunDir();
+    const initDir = isMangrove || isCanal ? (cfg.lightDir ?? (isCanal ? GameEngine.CANAL_DEFAULT_LIGHT_DIR : moonDir())) : sunDir();
 
     if (snapAtmosphere) {
       this.curLightDir.copy(initDir);
@@ -3932,7 +3940,11 @@ export class GameEngine {
 
     const behind = bz + 34;
     const d = this.mDummy;
-    const dirtyTrees = new Array<boolean>(this.mTreeBarkInst.length).fill(false);
+    const dirtyTrees = this.mDirtyTrees;
+    if (dirtyTrees.length !== this.mTreeBarkInst.length) {
+      dirtyTrees.length = this.mTreeBarkInst.length;
+    }
+    dirtyTrees.fill(false);
     for (const slot of this.mTrees) {
       if (slot.z > behind) {
         const distMeters = Math.max(0, Math.floor(-this.mNextTreeZ / 10));
@@ -3949,7 +3961,11 @@ export class GameEngine {
       }
     }
 
-    const dirtyArches = new Array<boolean>(this.mArchBarkInst.length).fill(false);
+    const dirtyArches = this.mDirtyArches;
+    if (dirtyArches.length !== this.mArchBarkInst.length) {
+      dirtyArches.length = this.mArchBarkInst.length;
+    }
+    dirtyArches.fill(false);
     for (const arch of this.mArches) {
       if (arch.z > behind) {
         const distMeters = Math.max(0, Math.floor(-this.mNextArchZ / 10));
@@ -4860,6 +4876,7 @@ export class GameEngine {
     this.lastLighthouseTriggered = 0;
     this.lastSpiritHavenTriggered = 0;
     this.pCount = 0;
+    this.pWasActive = false;
     this.pGeo.setDrawRange(0, 0);
   }
 
@@ -5557,7 +5574,7 @@ export class GameEngine {
     if (isMangrove || isCanal) {
       this.tmpHemiSky.copy(tb.hemiSky ?? this.hemi.color);
       this.tmpHemiGround.copy(tb.hemiGround ?? this.hemi.groundColor);
-      this.targetLightDir.copy(tb.lightDir ?? (isCanal ? new THREE.Vector3(60, 38, -30).normalize() : moonDir()));
+      this.targetLightDir.copy(tb.lightDir ?? (isCanal ? GameEngine.CANAL_DEFAULT_LIGHT_DIR : moonDir()));
     } else {
       this.tmpHemiSky.set("#8fa9bd");
       this.tmpHemiGround.set("#1a2a30");
@@ -5644,7 +5661,7 @@ export class GameEngine {
             (Math.random() - 0.5) * 6,
             2 + Math.random() * 4,
             (Math.random() - 0.5) * 6,
-            new THREE.Color("#facc15"),
+            GameEngine.MILESTONE_GOLD_COL,
             0.18,
             1.2,
             6,
@@ -5729,7 +5746,7 @@ export class GameEngine {
           (Math.random() - 0.5) * 6,
           2 + Math.random() * 4,
           (Math.random() - 0.5) * 6,
-          new THREE.Color("#facc15"),
+          GameEngine.MILESTONE_GOLD_COL,
           0.18,
           1.2,
           6,
@@ -6588,10 +6605,13 @@ export class GameEngine {
       this.pAlpha[i] = Math.min(1, (this.pLife[i] / this.pMax[i]) * 1.6);
     }
     this.pGeo.setDrawRange(0, this.pCount);
-    this.pGeo.getAttribute("position").needsUpdate = true;
-    this.pGeo.getAttribute("aColor").needsUpdate = true;
-    this.pGeo.getAttribute("aSize").needsUpdate = true;
-    this.pGeo.getAttribute("aAlpha").needsUpdate = true;
+    if (this.pCount > 0 || this.pWasActive) {
+      this.pGeo.getAttribute("position").needsUpdate = true;
+      this.pGeo.getAttribute("aColor").needsUpdate = true;
+      this.pGeo.getAttribute("aSize").needsUpdate = true;
+      this.pGeo.getAttribute("aAlpha").needsUpdate = true;
+      this.pWasActive = this.pCount > 0;
+    }
 
     // ---------- camera ----------
     const cam = this.camera;
@@ -6658,7 +6678,7 @@ export class GameEngine {
             (Math.random() - 0.5) * 0.9,
             isLeaf ? -0.55 - Math.random() * 0.4 : -0.15 - Math.random() * 0.2,
             (Math.random() - 0.5) * 0.7,
-            isLeaf ? new THREE.Color("#295c38") : new THREE.Color("#b4d4c2"),
+            isLeaf ? GameEngine.MANGROVE_LEAF_COL : GameEngine.MANGROVE_POLLEN_COL,
             isLeaf ? 0.16 + Math.random() * 0.12 : 0.07 + Math.random() * 0.06,
             isLeaf ? 2.6 : 2.0,
             0.12,

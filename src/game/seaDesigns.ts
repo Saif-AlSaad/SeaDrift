@@ -308,9 +308,9 @@ const CORAL_PALETTE: RGB[] = [hex("#e8708a"), hex("#f2a54a"), hex("#8a6be0"), he
 
 function branchCoral(k: Kit, r: () => number, base: THREE.Vector3, dir: THREE.Vector3, len: number, rad: number, depth: number, col: RGB, tip: RGB) {
   const end = base.clone().addScaledVector(dir, len);
-  k.rod("solid", base, end, rad, rad * 0.7, col, 5);
+  k.rod("solid", base, end, rad, rad * 0.7, col, 4);
   if (depth <= 0) {
-    k.sphere("glow", end.x, end.y, end.z, rad * 1.4, tip, 5);
+    k.sphere("glow", end.x, end.y, end.z, rad * 1.4, tip, 4);
     return;
   }
   const kids = 2 + (r() < 0.4 ? 1 : 0);
@@ -326,7 +326,7 @@ export function makeCoralReefGroup(seed = 6.4, mats?: SeaMaterials): THREE.Group
   const r = seededRand(seed);
   const sand = hex("#c8b48c"), reefRock = hex("#5d5a58"), wet = hex("#3b4a46");
   const baseCol: ColFn = (_x, y, _z, _nx, ny) => mixC(mixC(reefRock, sand, clamp(ny, 0, 1) * 0.8), wet, clamp((0.3 - y) / 1.2, 0, 0.8));
-  k.blob("solid", 0, -0.55, 0, 8.6, 1.4, 8.0, seed, baseCol, 0.18, 2);
+  k.blob("solid", 0, -0.55, 0, 8.6, 1.4, 8.0, seed, baseCol, 0.18, 1);
   for (let i = 0; i < 5; i++) {
     const a = r() * Math.PI * 2, d = 3 + r() * 4;
     k.blob("solid", Math.cos(a) * d, -0.4, Math.sin(a) * d, 2.2 + r() * 1.8, 1.0 + r() * 0.6, 2.2 + r() * 1.8, seed + i * 3, baseCol, 0.22, 1);
@@ -335,7 +335,7 @@ export function makeCoralReefGroup(seed = 6.4, mats?: SeaMaterials): THREE.Group
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 7.2;
     return V(Math.cos(a) * d, 0.35 - d * 0.015, Math.sin(a) * d);
   };
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 20; i++) {
     const p = place();
     const c = CORAL_PALETTE[Math.floor(r() * CORAL_PALETTE.length)];
     branchCoral(k, r, p, V((r() - 0.5) * 0.4, 1, (r() - 0.5) * 0.4).normalize(), 0.9 + r() * 0.8, 0.13 + r() * 0.07, 2, c, mixC(c, hex("#ffffff"), 0.55));
@@ -344,7 +344,7 @@ export function makeCoralReefGroup(seed = 6.4, mats?: SeaMaterials): THREE.Group
     const p = place();
     const c = CORAL_PALETTE[Math.floor(r() * CORAL_PALETTE.length)];
     const s = 0.8 + r() * 0.9;
-    k.blob("solid", p.x, p.y + 0.3 * s, p.z, s, 0.7 * s, s, seed + i * 11, (x, y, z) => mixC(c, mulC(c, 0.55), Math.sin(x * 9 + y * 6 + fbm(x, y, z) * 8) > 0.2 ? 1 : 0), 0.1, 2);
+    k.blob("solid", p.x, p.y + 0.3 * s, p.z, s, 0.7 * s, s, seed + i * 11, (x, y, z) => mixC(c, mulC(c, 0.55), Math.sin(x * 9 + y * 6 + fbm(x, y, z) * 8) > 0.2 ? 1 : 0), 0.1, 1);
   }
   for (let i = 0; i < 8; i++) {
     const p = place();

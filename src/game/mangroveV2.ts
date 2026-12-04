@@ -360,7 +360,7 @@ function addRosette(raw: Raw, tip: THREE.Vector3, outward: THREE.Vector3, count:
 
 /** Dark low-poly core that keeps the crown from looking see-through. */
 function addCore(raw: Raw, c: THREE.Vector3, rx: number, ry: number, rz: number, seed: number, col: RGB) {
-  const g = new THREE.IcosahedronGeometry(1, 1);
+  const g = new THREE.IcosahedronGeometry(1, 0);
   const p = g.getAttribute("position");
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -455,12 +455,12 @@ export function makeMangroveArchetype(seed: number, kindIn?: number): MangroveAr
     for (const s of [-1, 1]) {
       leaders.push([trunkPts[2].clone(), v3(lean * 0.95, H * 0.74, leanZ * 0.8 + s * 1.3), v3(lean * 1.4, H * 0.93, leanZ + s * 2.0), v3(lean * 1.7, H, leanZ + s * 2.4)]);
     }
-    bark.push(branch(trunkPts, { rStart: trR * 1.1, rEnd: trR * 0.95, segs: 8, radial: 9, knob: 0.2, flare: 0.4, color: trunkColor, seed }));
-    for (const l of leaders) bark.push(branch(l, { rStart: trR * 0.82, rEnd: trR * 0.3, segs: 8, radial: 7, knob: 0.2, color: trunkColor, seed: seed + 3 }));
+    bark.push(branch(trunkPts, { rStart: trR * 1.1, rEnd: trR * 0.95, segs: 7, radial: 7, knob: 0.2, flare: 0.4, color: trunkColor, seed }));
+    for (const l of leaders) bark.push(branch(l, { rStart: trR * 0.82, rEnd: trR * 0.3, segs: 7, radial: 6, knob: 0.2, color: trunkColor, seed: seed + 3 }));
   } else {
     const full = [...trunkPts, v3(lean * 1.1, H * 0.85, leanZ * 0.9), v3(lean * 1.4, H, leanZ)];
     leaders.push(full.slice(2));
-    bark.push(branch(full, { rStart: trR * (kind === 1 ? 1.2 : kind === 2 ? 1.35 : 1.05), rEnd: trR * 0.36, segs: 9, radial: kind === 0 ? 7 : 8, knob: 0.18, flare: kind === 2 ? 0.7 : 0.35, color: trunkColor, seed }));
+    bark.push(branch(full, { rStart: trR * (kind === 1 ? 1.2 : kind === 2 ? 1.35 : 1.05), rEnd: trR * 0.36, segs: 8, radial: kind === 0 ? 6 : 7, knob: 0.18, flare: kind === 2 ? 0.7 : 0.35, color: trunkColor, seed }));
   }
 
   // ---- limbs, twigs and leaf rosettes ----
@@ -539,7 +539,7 @@ export function makeMangroveArchetype(seed: number, kindIn?: number): MangroveAr
   }
 
   // ---- stilt roots / knee roots ----
-  const rootN = kind === 0 ? 13 : kind === 1 ? 7 : kind === 2 ? 6 : 14;
+  const rootN = kind === 0 ? 11 : kind === 1 ? 6 : kind === 2 ? 6 : 12;
   const maxAttach = kind === 0 ? 2.2 : kind === 3 ? 2.6 : 1.5;
   for (let r = 0; r < rootN; r++) {
     const ang = (r / rootN) * Math.PI * 2 + (rnd() - 0.5) * 0.5;
@@ -557,13 +557,13 @@ export function makeMangroveArchetype(seed: number, kindIn?: number): MangroveAr
       v3(sx * 1.04, -1.8, sz * 1.04),
     ];
     const rr = (0.08 + rnd() * 0.07) * (kind === 3 ? 1.35 : kind === 1 ? 0.9 : 1);
-    bark.push(branch(p, { rStart: rr * 1.35, rEnd: rr * 0.5, segs: 7, radial: 5, knob: 0.32, flare: 0.7, uvLen: 2.2, color: barkColor(0.9), seed: r * 3.1 + seed }));
-    if (rnd() < 0.62) {
+    bark.push(branch(p, { rStart: rr * 1.35, rEnd: rr * 0.5, segs: 6, radial: 4, knob: 0.32, flare: 0.7, uvLen: 2.2, color: barkColor(0.9), seed: r * 3.1 + seed }));
+    if (rnd() < 0.58) {
       const cv = new THREE.CatmullRomCurve3(p);
       const f0 = cv.getPointAt(0.32 + rnd() * 0.25);
       const fx = clamp(f0.x + (rnd() - 0.4) * 1.1, -4, 1.95);
       const fz = f0.z + (rnd() - 0.5) * 1.4;
-      bark.push(branch([f0, v3((f0.x + fx) * 0.5, f0.y * 0.45, (f0.z + fz) * 0.5), v3(fx, -1.7, fz)], { rStart: rr * 0.7, rEnd: rr * 0.32, segs: 5, radial: 4, knob: 0.3, uvLen: 2.2, color: barkColor(0.9), seed: r + 9 }));
+      bark.push(branch([f0, v3((f0.x + fx) * 0.5, f0.y * 0.45, (f0.z + fz) * 0.5), v3(fx, -1.7, fz)], { rStart: rr * 0.7, rEnd: rr * 0.32, segs: 4, radial: 4, knob: 0.3, uvLen: 2.2, color: barkColor(0.9), seed: r + 9 }));
     }
     // fine hanging rootlets
     for (let k = 0; k < 1; k++) {
@@ -573,17 +573,17 @@ export function makeMangroveArchetype(seed: number, kindIn?: number): MangroveAr
   }
   if (kind === 2) {
     // knee roots: loops that break the surface in a ring around the trunk
-    for (let k = 0; k < 9; k++) {
-      const a = (k / 9) * Math.PI * 2 + rnd() * 0.5;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + rnd() * 0.5;
       const d0 = 0.9 + rnd() * 1.2;
       const x0 = Math.min(Math.cos(a) * d0, 1.9), z0 = Math.sin(a) * d0;
       const dx = Math.cos(a + 0.5) * 0.5, dz = Math.sin(a + 0.5) * 0.5;
       const pk = 0.5 + rnd() * 0.7;
-      bark.push(branch([v3(x0, -1, z0), v3(x0 + dx * 0.3, pk * 0.8, z0 + dz * 0.3), v3(x0 + dx * 0.7, pk, z0 + dz * 0.7), v3(x0 + dx, -1, z0 + dz)], { rStart: 0.14, rEnd: 0.09, segs: 6, radial: 5, knob: 0.25, color: barkColor(0.6), seed: k }));
+      bark.push(branch([v3(x0, -1, z0), v3(x0 + dx * 0.3, pk * 0.8, z0 + dz * 0.3), v3(x0 + dx * 0.7, pk, z0 + dz * 0.7), v3(x0 + dx, -1, z0 + dz)], { rStart: 0.14, rEnd: 0.09, segs: 5, radial: 4, knob: 0.25, color: barkColor(0.6), seed: k }));
     }
   }
   // pencil roots (pneumatophores)
-  const pencils = kind === 1 ? 30 : kind === 2 ? 10 : 12;
+  const pencils = kind === 1 ? 20 : kind === 2 ? 8 : 9;
   for (let i = 0; i < pencils; i++) {
     const a = rnd() * Math.PI * 2, d = 0.9 + rnd() * (kind === 1 ? 4.2 : 3.2);
     const x = Math.min(Math.cos(a) * d, 2.3), z = Math.sin(a) * d;
@@ -613,12 +613,12 @@ export function makeMangroveArchGeometry(seed: number): MangroveArchetype {
   const zDrift = (rnd() - 0.5) * 3.2;
   const col = barkColor(0.25);
   const main = [v3(0, -1.6, 0), v3(spanX * 0.16, 4.2, zDrift * 0.2), v3(spanX * 0.48, peakY * 0.86, zDrift * 0.55), v3(spanX * 0.85, peakY, zDrift * 0.85), v3(spanX * 1.15, peakY - 0.9, zDrift)];
-  bark.push(branch(main, { rStart: 0.4, rEnd: 0.1, segs: 12, radial: 7, knob: 0.22, flare: 1.0, color: col, seed }));
+  bark.push(branch(main, { rStart: 0.4, rEnd: 0.1, segs: 10, radial: 6, knob: 0.22, flare: 1.0, color: col, seed }));
   const brace = [v3(1.1, -1.6, zDrift * 0.25 + 1.2), v3(spanX * 0.24, 3.8, zDrift * 0.35 + 0.5), v3(spanX * 0.55, peakY * 0.88, zDrift * 0.55)];
-  bark.push(branch(brace, { rStart: 0.2, rEnd: 0.08, segs: 8, radial: 5, knob: 0.22, color: col, seed: seed + 1 }));
+  bark.push(branch(brace, { rStart: 0.2, rEnd: 0.08, segs: 7, radial: 4, knob: 0.22, color: col, seed: seed + 1 }));
   // second braid root twisting around the first
   const braid = [v3(-0.6, -1.6, -0.9), v3(spanX * 0.1, 3.4, zDrift * 0.15 - 0.7), v3(spanX * 0.38, peakY * 0.72, zDrift * 0.42 - 0.35)];
-  bark.push(branch(braid, { rStart: 0.16, rEnd: 0.07, segs: 8, radial: 5, knob: 0.22, color: col, seed: seed + 2 }));
+  bark.push(branch(braid, { rStart: 0.16, rEnd: 0.07, segs: 7, radial: 4, knob: 0.22, color: col, seed: seed + 2 }));
 
   const curve = new THREE.CatmullRomCurve3(main);
   const hangers: THREE.Vector3[] = [];
