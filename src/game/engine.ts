@@ -891,6 +891,11 @@ export class GameEngine {
   private tmpHemiGround = new THREE.Color("#1a2a30");
 
   // Biomes & Lighthouse Haven + Sea "Hill Bay" scenery
+  private seaBuilt = false;
+  private seaAbyssBuilt = false;
+  private seaGraveyardBuilt = false;
+  private mangroveBuilt = false;
+  private canalBuilt = false;
   private seaGroup = new THREE.Group();
   private seaHills: Array<{ mesh: THREE.Mesh; side: number; k: number }> = [];
   private seaMountainRing?: THREE.Mesh;
@@ -1217,13 +1222,13 @@ export class GameEngine {
       this.strikes.push({ x: 0, z: 0, t: 0, dur: 1, active: false, idx: i });
     }
 
+    this.environment = initialSettings.environment ?? "sea";
     const glowTex = makeGlowTexture();
     this.buildSky();
     this.buildWater();
     for (let i = 0; i < 4; i++) {
       this.rockGeos.push(makeRockGeometry(3.7 + i * 11.3));
     }
-    this.buildIslands();
     this.glowTex = glowTex;
     this.buildBoat(glowTex);
     this.buildPools(glowTex);
@@ -1231,21 +1236,12 @@ export class GameEngine {
     this.buildParticles();
     this.buildWeather();
     this.buildBiomes();
-    this.buildMangroveForest();
-    this.buildCanalCorridor();
+    this.ensureEnvironmentBuilt(this.environment, false);
     this.buildComposer(w, h);
     this.applySettings(initialSettings);
 
-    // warm every shader program up-front so nothing hitches mid-run
-    const hidden: THREE.Object3D[] = [];
-    this.scene.traverse((o) => {
-      if (!o.visible) {
-        hidden.push(o);
-        o.visible = true;
-      }
-    });
-    this.renderer.compile(this.scene, this.camera);
-    for (const o of hidden) o.visible = false;
+    // Warm shader programs for active mode & shared pools without turning on all hidden PointLights
+    this.compileObjectPrograms(this.scene);
 
     for (let i = 0; i < 2; i++) this.spawnPattern(-42 - i * 44);
 
@@ -1277,7 +1273,42 @@ export class GameEngine {
   }
 
   /** Snap or sync sky, lighting, islands, and zone state for the active environment mode. */
+  /** Compile GPU shader programs inside `root` without waking unrelated PointLights. */
+  private compileObjectPrograms(root: THREE.Object3D) {
+    if (!this.renderer || !this.camera) return;
+    const hidden: THREE.Object3D[] = [];
+    root.traverse((o) => {
+      if (!o.visible && !(o instanceof THREE.Light)) {
+        hidden.push(o);
+        o.visible = true;
+      }
+    });
+    this.renderer.compile(this.scene, this.camera);
+    for (const o of hidden) o.visible = false;
+  }
+
+  /** Lazily construct and shader-warm an environment corridor only when entered. */
+  private ensureEnvironmentBuilt(env: EnvironmentMode, compileNow = true) {
+    if (env === "sea") {
+      if (this.seaBuilt) return;
+      this.seaBuilt = true;
+      this.buildIslands();
+      if (compileNow) this.compileObjectPrograms(this.seaGroup);
+    } else if (env === "mangrove") {
+      if (this.mangroveBuilt) return;
+      this.mangroveBuilt = true;
+      this.buildMangroveForest();
+      if (compileNow) this.compileObjectPrograms(this.mangroveGroup);
+    } else if (env === "canal") {
+      if (this.canalBuilt) return;
+      this.canalBuilt = true;
+      this.buildCanalCorridor();
+      if (compileNow) this.compileObjectPrograms(this.canalGroup);
+    }
+  }
+
   private syncEnvironmentVisuals(snapAtmosphere: boolean) {
+    this.ensureEnvironmentBuilt(this.environment);
     const isSea = this.environment === "sea";
     const isMangrove = this.environment === "mangrove";
     const isCanal = this.environment === "canal";
@@ -2237,42 +2268,52 @@ export class GameEngine {
       this.seaLanternMeshes.push(inst);
     });
 
-    // All 8 iconic Sea landmarks (gates arch cleanly above |x| <= 15; shoals flank at |x| >= 23)
-    const registerLandmark = (
-      kind: "arch" | "torii" | "reef" | "crystal" | "temple" | "ribs" | "galleon",
-      biome: "dusk" | "abyss" | "graveyard",
-      group: THREE.Group,
-      scale: number,
-      rockOnWater = false,
-    ) => {
-      group.scale.setScalar(scale);
-      group.visible = false;
-      this.seaGroup.add(group);
-      this.seaLandmarks.push({
-        kind,
-        biome,
-        group,
-        active: false,
-        x: 0,
-        z: 0,
-        scale,
-        yaw: 0,
-        rockOnWater,
-      });
-    };
-    registerLandmark("arch", "dusk", makeSeaArchGroup(3.1, seaMats), 1.85);
-    registerLandmark("torii", "dusk", makeToriiGateGroup(seaMats), 2.15);
-    registerLandmark("reef", "dusk", makeCoralReefGroup(6.4, seaMats), 1.05);
-    registerLandmark("reef", "dusk", makeCoralReefGroup(11.2, seaMats), 1.0);
-    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(9.7, seaMats), 1.08);
-    registerLandmark("crystal", "abyss", makeCrystalSpiresGroup(4.4, seaMats), 0.95);
-    registerLandmark("temple", "abyss", makeSunkenTempleGroup(5.3, seaMats), 3.0);
-    registerLandmark("ribs", "graveyard", makeWhaleRibsGroup(2.6, seaMats), 1.15);
-    registerLandmark("galleon", "graveyard", makeGhostGalleonGroup(4.4, seaMats), 1.1, true);
+    // Core Dusk Shallows landmarks built upfront; Abyss & Graveyard landmarks build lazily on biome entry
+    this.registerSeaLandmark("arch", "dusk", makeSeaArchGroup(3.1, seaMats), 1.85);
+    this.registerSeaLandmark("torii", "dusk", makeToriiGateGroup(seaMats), 2.15);
+    this.registerSeaLandmark("reef", "dusk", makeCoralReefGroup(6.4, seaMats), 1.05);
+    this.registerSeaLandmark("reef", "dusk", makeCoralReefGroup(11.2, seaMats), 1.0);
 
     this.seaGroup.visible = this.environment === "sea";
     this.scene.add(this.seaGroup);
     this.resetSeaScenery(0);
+  }
+
+  private registerSeaLandmark(
+    kind: "arch" | "torii" | "reef" | "crystal" | "temple" | "ribs" | "galleon",
+    biome: "dusk" | "abyss" | "graveyard",
+    group: THREE.Group,
+    scale: number,
+    rockOnWater = false,
+  ) {
+    group.scale.setScalar(scale);
+    group.visible = false;
+    this.seaGroup.add(group);
+    this.seaLandmarks.push({
+      kind,
+      biome,
+      group,
+      active: false,
+      x: 0,
+      z: 0,
+      scale,
+      yaw: 0,
+      rockOnWater,
+    });
+  }
+
+  private ensureSeaBiomeLandmarks(biome: string) {
+    const seaMats = (this.seaMats ??= createSeaMaterials());
+    if (biome === "abyss" && !this.seaAbyssBuilt) {
+      this.seaAbyssBuilt = true;
+      this.registerSeaLandmark("crystal", "abyss", makeCrystalSpiresGroup(9.7, seaMats), 1.08);
+      this.registerSeaLandmark("crystal", "abyss", makeCrystalSpiresGroup(4.4, seaMats), 0.95);
+      this.registerSeaLandmark("temple", "abyss", makeSunkenTempleGroup(5.3, seaMats), 3.0);
+    } else if (biome === "graveyard" && !this.seaGraveyardBuilt) {
+      this.seaGraveyardBuilt = true;
+      this.registerSeaLandmark("ribs", "graveyard", makeWhaleRibsGroup(2.6, seaMats), 1.15);
+      this.registerSeaLandmark("galleon", "graveyard", makeGhostGalleonGroup(4.4, seaMats), 1.1, true);
+    }
   }
 
   /* ================= build: boat ================= */
@@ -4880,6 +4921,7 @@ export class GameEngine {
 
   private pickSeaLandmark() {
     const b = this.currentBiome;
+    this.ensureSeaBiomeLandmarks(b);
     const idle = this.seaLandmarks.filter((l) => !l.active);
     if (!idle.length) return null;
     const match = idle.filter((l) => l.biome === b);
