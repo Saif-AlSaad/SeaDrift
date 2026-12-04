@@ -288,7 +288,6 @@ export default function App() {
 
   const [state, setState] = useState<GameState>("menu");
   const [menuView, setMenuView] = useState<"home" | "modes">("home");
-  const [previewMode, setPreviewMode] = useState<EnvironmentMode>("sea");
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [scores, setScores] = useState<ScoreEntry[]>(() => loadScores());
   const [lights, setLights] = useState<number>(() => loadLights());
@@ -427,9 +426,9 @@ export default function App() {
     if (menuView === "home") {
       engineRef.current?.previewEnvironment("sea");
     } else {
-      engineRef.current?.previewEnvironment(previewMode);
+      engineRef.current?.previewEnvironment(settings.environment);
     }
-  }, [state, menuView, previewMode]);
+  }, [state, menuView, settings.environment]);
 
   useEffect(() => {
     const initial = loadSettings();
@@ -697,7 +696,6 @@ export default function App() {
     audioRef.current?.ensure();
     audioRef.current?.startAmbient();
     audioRef.current?.click();
-    setPreviewMode(settings.environment);
     setMenuView("modes");
   };
   const returnHome = () => {
@@ -709,7 +707,6 @@ export default function App() {
   const startMode = (env: EnvironmentMode) => {
     blurActive();
     if (env === "mangrove" && !unlockedModes.includes("mangrove")) {
-      setPreviewMode("mangrove");
       setModal("unlock");
       audioRef.current?.ensure();
       audioRef.current?.click();
@@ -742,7 +739,6 @@ export default function App() {
     blurActive();
     setModal("none");
     audioRef.current?.click();
-    setPreviewMode(final?.environment ?? settings.environment);
     setMenuView("modes");
     engineRef.current?.toMenu();
   };
@@ -765,7 +761,6 @@ export default function App() {
     setConfirmBuyBoat(null);
     window.clearTimeout(boatLackTimer.current);
     setBoatLackToast(0);
-    if (m === "unlock") setPreviewMode("mangrove");
     if (m === "garage") setGarageBoat(settings.boatLevel);
     setModal(m);
   };
@@ -837,7 +832,6 @@ export default function App() {
     setUnlockedModes(res.unlocked);
     setModal("none");
     updateSettings({ environment: "mangrove" });
-    setPreviewMode("mangrove");
 
     for (const tid of unlockTimers.current) window.clearTimeout(tid);
     unlockTimers.current = [];
@@ -1189,10 +1183,8 @@ export default function App() {
                 <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
                   {/* Card 1: Sea Mode */}
                   <div
-                    onMouseEnter={() => setPreviewMode("sea")}
-                    onFocus={() => setPreviewMode("sea")}
                     className={`group relative flex flex-col overflow-hidden rounded-3xl border bg-[#061820]/82 backdrop-blur-md transition-all duration-300 ${
-                      previewMode === "sea"
+                      settings.environment === "sea"
                         ? "border-amber/75 shadow-[0_12px_45px_rgba(255,180,84,0.22)]"
                         : "border-foam/15 hover:border-amber/50"
                     }`}
@@ -1237,15 +1229,13 @@ export default function App() {
 
                   {/* Card 2: Enchanted Mangrove */}
                   <div
-                    onMouseEnter={() => setPreviewMode("mangrove")}
-                    onFocus={() => setPreviewMode("mangrove")}
                     onClick={() => {
                       if (!mangroveUnlocked) openModal("unlock");
                     }}
                     className={`group relative flex flex-col overflow-hidden rounded-3xl border bg-[#06181a]/84 backdrop-blur-md transition-all duration-300 ${
                       !mangroveUnlocked ? "cursor-pointer" : ""
                     } ${
-                      previewMode === "mangrove"
+                      settings.environment === "mangrove"
                         ? "border-[#43E6C1]/80 shadow-[0_12px_45px_rgba(67,230,193,0.22)]"
                         : "border-foam/15 hover:border-[#43E6C1]/50"
                     }`}
@@ -1371,10 +1361,8 @@ export default function App() {
 
                   {/* Card 3: Canal Mode */}
                   <div
-                    onMouseEnter={() => setPreviewMode("canal")}
-                    onFocus={() => setPreviewMode("canal")}
                     className={`group relative flex flex-col overflow-hidden rounded-3xl border bg-[#14171d]/84 backdrop-blur-md transition-all duration-300 ${
-                      previewMode === "canal"
+                      settings.environment === "canal"
                         ? "border-amber/80 shadow-[0_12px_45px_rgba(255,180,84,0.24)]"
                         : "border-foam/15 hover:border-amber/50"
                     }`}
