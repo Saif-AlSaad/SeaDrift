@@ -250,10 +250,6 @@ class Mesher {
     }
   }
 
-  private static _nm = new THREE.Matrix3();
-  private static _v = new THREE.Vector3();
-  private static _vn = new THREE.Vector3();
-
   /** Bake any THREE geometry in (optionally transformed, optionally per-vertex coloured). */
   geo(
     g: THREE.BufferGeometry,
@@ -265,11 +261,9 @@ class Mesher {
     const nrm = g.getAttribute("normal");
     const idx = g.index;
     const n = idx ? idx.count : p.count;
-    const nm = mat ? Mesher._nm.getNormalMatrix(mat) : null;
-    const v = Mesher._v;
-    const vn = Mesher._vn;
-    const pv: [number, number, number] = [0, 0, 0];
-    const nv: [number, number, number] = [0, 0, 0];
+    const nm = mat ? new THREE.Matrix3().getNormalMatrix(mat) : null;
+    const v = new THREE.Vector3();
+    const vn = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
       const k = idx ? idx.getX(i) : i;
       v.fromBufferAttribute(p, k);
@@ -277,9 +271,7 @@ class Mesher {
       if (mat) v.applyMatrix4(mat);
       if (nm) vn.applyMatrix3(nm).normalize();
       const c = typeof col === "function" ? col(v.x, v.y, v.z, vn.y) : col;
-      pv[0] = v.x; pv[1] = v.y; pv[2] = v.z;
-      nv[0] = vn.x; nv[1] = vn.y; nv[2] = vn.z;
-      this.push(pv, nv, c, tile);
+      this.push([v.x, v.y, v.z], [vn.x, vn.y, vn.z], c, tile);
     }
   }
 
@@ -347,7 +339,7 @@ function canvasTex(c: HTMLCanvasElement): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
 
@@ -452,33 +444,15 @@ export interface CanalMaterials {
   glass: THREE.MeshBasicMaterial;
 }
 
-export function makeCanalMaterials(lowTier = false): CanalMaterials {
+export function makeCanalMaterials(): CanalMaterials {
   const brickTex = makeCanalBrickTexture();
   const stoneTex = makeCanalStoneTexture();
   const roofTex = makeCanalRoofTexture();
   return {
-    brick: new THREE.MeshStandardMaterial({
-      map: brickTex,
-      ...(lowTier ? {} : { bumpMap: brickTex, bumpScale: 0.4 }),
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.0,
-    }),
-    stone: new THREE.MeshStandardMaterial({
-      map: stoneTex,
-      ...(lowTier ? {} : { bumpMap: stoneTex, bumpScale: 0.4 }),
-      vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.0,
-    }),
+    brick: new THREE.MeshStandardMaterial({ map: brickTex, bumpMap: brickTex, bumpScale: 0.4, vertexColors: true, roughness: 0.92, metalness: 0.0 }),
+    stone: new THREE.MeshStandardMaterial({ map: stoneTex, bumpMap: stoneTex, bumpScale: 0.4, vertexColors: true, roughness: 0.88, metalness: 0.0 }),
     paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.05 }),
-    roof: new THREE.MeshStandardMaterial({
-      map: roofTex,
-      ...(lowTier ? {} : { bumpMap: roofTex, bumpScale: 0.5 }),
-      vertexColors: true,
-      roughness: 0.82,
-      metalness: 0.04,
-    }),
+    roof: new THREE.MeshStandardMaterial({ map: roofTex, bumpMap: roofTex, bumpScale: 0.5, vertexColors: true, roughness: 0.82, metalness: 0.04 }),
     // windows and lantern glass: unlit so lit panes glow warmly in the dusk
     glass: new THREE.MeshBasicMaterial({ vertexColors: true }),
   };

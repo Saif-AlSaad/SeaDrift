@@ -244,30 +244,16 @@ export function makeHillTerrainGeometry(seed: number, opts: HillOptions = {}): T
   const low = opts.quality === "low";
   const field = makeField(seed);
   const rnd = seededRand(seed * 7.7 + 1);
-  const dz = low ? 14 : 9;
+  const dz = low ? 10 : 6.4;
   const NZ = Math.round(HILL_PERIOD / dz);
   const xs: number[] = [];
-  for (let x = 110; x < 420; x += low ? 18 : 10) xs.push(x);
-  for (let x = 420; x < 700; x += low ? 34 : 18) xs.push(x);
-  for (let x = 700; x <= 1000; x += 30) xs.push(x);
+  for (let x = 110; x < 420; x += low ? 12 : 6) xs.push(x);
+  for (let x = 420; x < 700; x += low ? 28 : 14) xs.push(x);
+  for (let x = 700; x <= 1000; x += 20) xs.push(x);
   const NX = xs.length;
   const cells: Cell[] = new Array(NX * NZ);
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) cells[j * NX + i] = field(xs[i], j * dz - HILL_PERIOD / 2);
   const H = (i: number, j: number) => cells[((j + NZ) % NZ) * NX + clamp(i, 0, NX - 1)].h;
-  const sampleGrid = (x: number, z: number) => {
-    let ii = 0;
-    for (let k = 1; k < NX; k++) {
-      if (xs[k] <= x) ii = k;
-      else break;
-    }
-    const jj = (((Math.round((z + HILL_PERIOD / 2) / dz)) % NZ) + NZ) % NZ;
-    const c = cells[jj * NX + ii];
-    const hx0 = H(ii - 1, jj), hx1 = H(ii + 1, jj);
-    const dx0 = xs[Math.max(0, ii - 1)], dx1 = xs[Math.min(NX - 1, ii + 1)];
-    const gx = (hx1 - hx0) / Math.max(1e-3, dx1 - dx0);
-    const gz = (H(ii, jj + 1) - H(ii, jj - 1)) / (2 * dz);
-    return { c, slope: Math.hypot(gx, gz) };
-  };
   const pos: number[] = [], nor: number[] = [], col: number[] = [];
   for (let j = 0; j < NZ; j++) {
     for (let i = 0; i < NX; i++) {
@@ -300,17 +286,18 @@ export function makeHillTerrainGeometry(seed: number, opts: HillOptions = {}): T
   tg.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   tg.setAttribute("aCol", new THREE.Float32BufferAttribute(col, 3));
   tg.setIndex(idx);
-  // trees baked into the same geometry (single draw call, sampling precomputed grid)
+  // trees baked into the same geometry (single draw call, same shader as the ground)
   const s = new Soup();
-  const target = low ? 140 : 320;
+  const target = low ? 160 : 420;
   let placed = 0, tries = 0;
-  while (placed < target && tries < target * 24) {
+  while (placed < target && tries < target * 40) {
     tries++;
     const z = (rnd() - 0.5) * HILL_PERIOD;
     const x = 130 + Math.pow(rnd(), 1.35) * 380;
-    const { c, slope } = sampleGrid(x, z);
+    const c = field(x, z);
     if (c.e < 14 || c.fm < 0.38 || c.h < 3 || c.h > 95) continue;
-    if (slope > 0.62) continue;
+    const gx = (field(x + 6, z).h - field(x - 6, z).h) / 12, gz = (field(x, z + 6).h - field(x, z - 6).h) / 12;
+    if (Math.hypot(gx, gz) > 0.62) continue;
     if (rnd() > c.fm) continue;
     const near = sstep(0, 140, c.e);
     const size = lerp(0.8, 1.45, near) * (0.8 + rnd() * 0.5);
@@ -320,6 +307,10 @@ export function makeHillTerrainGeometry(seed: number, opts: HillOptions = {}): T
     else addPine(s, x, c.h - 0.5, z, 28 * size, 7.5 * size, pine, rnd);
     placed++;
   }
+  const treeGeo = new THREE.BufferGeometry();
+  treeGeo.setAttribute("position", new THREE.Float32BufferAttribute(s.pos, 3));
+  treeGeo.setAttribute("normal", new THREE.Float32BufferAttribute(s.nor, 3));
+  treeGeo.setAttribute("aCol", new THREE.Float32BufferAttribute(s.col, 3));
   // merge terrain (indexed) + trees (non-indexed) as non-indexed
   const ground = tg.toNonIndexed();
   const gp = ground.getAttribute("position").array as Float32Array;
@@ -336,6 +327,7 @@ export function makeHillTerrainGeometry(seed: number, opts: HillOptions = {}): T
   out.computeBoundingSphere();
   tg.dispose();
   ground.dispose();
+  treeGeo.dispose();
   return out;
 }
 
@@ -395,14 +387,14 @@ export const RING_FRAG = /* glsl */ `
  * Move the mesh to the camera's x/z every frame so the ring stays at the horizon forever.
  */
 export function makeMountainRingGeometry(seed = 5.5): THREE.BufferGeometry {
-  const NS = 180;
-  const pos: number[] = [], col: number[] = [], layer: number[] = [], idx: number[] = [];
+  const NS = 360;
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], layer: number[] = [], idx: number[] = [];
   const layers = [
     { r0: 960, depth: 230, hMax: 300, f: 3.0, o: 11, c: [0.26, 0.3, 0.28] as RGB },
     { r0: 1250, depth: 250, hMax: 380, f: 2.4, o: 37, c: [0.3, 0.33, 0.34] as RGB },
     { r0: 1560, depth: 300, hMax: 460, f: 2.0, o: 61, c: [0.34, 0.37, 0.4] as RGB },
   ];
-  const NR = 7;
+  const NR = 10;
   layers.forEach((L, li) => {
     const base = pos.length / 3;
     const crest = (a: number) => {
@@ -419,6 +411,7 @@ export function makeMountainRingGeometry(seed = 5.5): THREE.BufferGeometry {
         const prof = Math.exp(-(((t - 0.3) / 0.24) ** 2));
         const h = ch * prof + (fbm3(Math.cos(a) * 7 + t * 4, t * 6, Math.sin(a) * 7) - 0.5) * 60 * prof - 14;
         pos.push(Math.cos(a) * r, h, Math.sin(a) * r);
+        nor.push(-Math.cos(a) * 0.5, 0.86, -Math.sin(a) * 0.5);
         const snow = clamp((h - 0.62 * L.hMax) / (0.25 * L.hMax), 0, 1);
         const tone = 0.78 + fbm3(Math.cos(a) * 20, h * 0.01, Math.sin(a) * 20) * 0.5;
         const c = mixC([L.c[0] * tone, L.c[1] * tone, L.c[2] * tone], [0.8, 0.85, 0.92], snow * 0.85);
@@ -433,6 +426,7 @@ export function makeMountainRingGeometry(seed = 5.5): THREE.BufferGeometry {
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute("aCol", new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute("aLayer", new THREE.Float32BufferAttribute(layer, 1));
   g.setIndex(idx);

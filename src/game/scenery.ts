@@ -1,7 +1,6 @@
 /* Procedural scenery & creature geometry for DRIFT.
    Everything here is generated at startup — no external assets. */
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 const clamp = (v: number, a: number, b: number) =>
   v < a ? a : v > b ? b : v;
@@ -66,7 +65,7 @@ function canvasTex(c: HTMLCanvasElement, repeat = false): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
 
@@ -427,7 +426,7 @@ function addFin(
   }
 }
 
-const eyeSphereGeo = new THREE.SphereGeometry(1, 5, 4);
+const eyeSphereGeo = new THREE.SphereGeometry(1, 10, 8);
 function addEyes(
   b: Builder,
   ex: number,
@@ -1317,10 +1316,10 @@ export const ISLAND_FRAG = /* glsl */ `
    BIOME SCENERY: LIGHTHOUSE HAVEN, SHIPWRECKS & BELL BUOYS
    ================================================================ */
 
-export function makeLighthouseGroup(includeLight = true): {
+export function makeLighthouseGroup(): {
   group: THREE.Group;
   beamPivot: THREE.Group;
-  light: THREE.PointLight | null;
+  light: THREE.PointLight;
 } {
   const group = new THREE.Group();
 
@@ -1358,7 +1357,6 @@ export function makeLighthouseGroup(includeLight = true): {
   ctx.fillRect(0, 50, 64, 52);
   ctx.fillRect(0, 154, 64, 52);
   const towerTex = new THREE.CanvasTexture(can);
-  towerTex.colorSpace = THREE.SRGBColorSpace;
 
   const towerGeo = new THREE.CylinderGeometry(3.6, 5.2, 30, 16);
   const towerMat = new THREE.MeshStandardMaterial({
@@ -1404,11 +1402,9 @@ export function makeLighthouseGroup(includeLight = true): {
   lampCore.position.y = 12 + 33.5;
   group.add(lampCore);
 
-  const light = includeLight ? new THREE.PointLight(0xffb84d, 80, 200, 1.4) : null;
-  if (light) {
-    light.position.y = 12 + 33.5;
-    group.add(light);
-  }
+  const light = new THREE.PointLight(0xffb84d, 80, 200, 1.4);
+  light.position.y = 12 + 33.5;
+  group.add(light);
 
   // 5. Copper Cupola Roof + Spire
   const roofGeo = new THREE.ConeGeometry(4.8, 3.8, 16);
@@ -1468,45 +1464,48 @@ export function makeShipwreckGroup(): THREE.Group {
     metalness: 0.05,
   });
 
-  // Merge all 8 wooden wreck fragments into 1 draw call
-  const parts: THREE.BufferGeometry[] = [];
-  const addPartWreck = (g: THREE.BufferGeometry, pos: [number, number, number], rot: [number, number, number]) => {
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(pos[0], pos[1], pos[2]),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2])),
-      new THREE.Vector3(1, 1, 1),
-    );
-    g.applyMatrix4(m);
-    parts.push(g);
-  };
-  addPartWreck(new THREE.BoxGeometry(3.6, 2.8, 14), [0, 0, 0], [0, 0.25, 0.32]);
+  // Tilted Keel & Hull fragment
+  const hullGeo = new THREE.BoxGeometry(3.6, 2.8, 14);
+  const hull = new THREE.Mesh(hullGeo, woodMat);
+  hull.rotation.z = 0.32;
+  hull.rotation.y = 0.25;
+  group.add(hull);
+
+  // Protruding wooden rib arches
   for (let i = -2; i <= 2; i++) {
-    addPartWreck(
-      new THREE.TorusGeometry(3.2 + Math.abs(i) * 0.4, 0.28, 6, 12, Math.PI),
-      [0.6, 0.4, i * 2.8],
-      [0, 0.15 * i, 0.28],
-    );
-  }
-  addPartWreck(new THREE.CylinderGeometry(0.32, 0.48, 15, 8), [-0.8, 6.5, -1.2], [0.18, 0, -0.42]);
-  addPartWreck(new THREE.CylinderGeometry(0.2, 0.24, 8, 6), [-0.2, 8.8, -1.0], [0, 0.45, 0.35]);
-  const merged = mergeGeometries(parts, false);
-  for (const p of parts) p.dispose();
-  if (merged) {
-    merged.computeBoundingSphere();
-    group.add(new THREE.Mesh(merged, woodMat));
+    const ribGeo = new THREE.TorusGeometry(3.2 + Math.abs(i) * 0.4, 0.28, 6, 12, Math.PI);
+    const rib = new THREE.Mesh(ribGeo, woodMat);
+    rib.position.set(0.6, 0.4, i * 2.8);
+    rib.rotation.z = 0.28;
+    rib.rotation.y = 0.15 * i;
+    group.add(rib);
   }
 
-  // Bioluminescent green-emerald barnacles (emissive mesh instead of a PointLight to keep light count fixed)
-  const barnacleGeo = new THREE.IcosahedronGeometry(0.42, 0);
-  const barnacleMat = new THREE.MeshBasicMaterial({ color: 0x28f090 });
-  const barnacle = new THREE.Mesh(barnacleGeo, barnacleMat);
-  barnacle.position.set(0.5, 1.2, 0);
-  group.add(barnacle);
+  // Broken Mast leaning back
+  const mastGeo = new THREE.CylinderGeometry(0.32, 0.48, 15, 8);
+  const mast = new THREE.Mesh(mastGeo, woodMat);
+  mast.position.set(-0.8, 6.5, -1.2);
+  mast.rotation.z = -0.42;
+  mast.rotation.x = 0.18;
+  group.add(mast);
+
+  // Cross yardarm spar
+  const sparGeo = new THREE.CylinderGeometry(0.2, 0.24, 8, 6);
+  const spar = new THREE.Mesh(sparGeo, woodMat);
+  spar.position.set(-0.2, 8.8, -1.0);
+  spar.rotation.z = 0.35;
+  spar.rotation.y = 0.45;
+  group.add(spar);
+
+  // Bioluminescent green-emerald barnacles
+  const glowLight = new THREE.PointLight(0x28f090, 8, 18, 1.6);
+  glowLight.position.set(0.5, 1.2, 0);
+  group.add(glowLight);
 
   return group;
 }
 
-export function makeBellBuoyGroup(): { group: THREE.Group; beaconMat: THREE.MeshBasicMaterial } {
+export function makeBellBuoyGroup(): { group: THREE.Group; light: THREE.PointLight } {
   const group = new THREE.Group();
 
   // Float cylinder (red maritime buoy)
@@ -1542,5 +1541,9 @@ export function makeBellBuoyGroup(): { group: THREE.Group; beaconMat: THREE.Mesh
   beaconCore.position.y = 4.3;
   group.add(beaconCore);
 
-  return { group, beaconMat: beaconCoreMat };
+  const light = new THREE.PointLight(0x40ffaa, 6, 16, 1.4);
+  light.position.y = 4.3;
+  group.add(light);
+
+  return { group, light };
 }

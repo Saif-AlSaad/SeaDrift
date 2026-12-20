@@ -24,8 +24,7 @@ export function BoatPreview({ level, locked = false, className = "" }: BoatPrevi
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        const maxDpr = window.matchMedia?.("(pointer: coarse)").matches ? 1.25 : 1.5;
-        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const w = Math.max(8, Math.round(rect.width * dpr));
         const h = Math.max(8, Math.round(rect.height * dpr));
         if (canvas.width !== w || canvas.height !== h) {
