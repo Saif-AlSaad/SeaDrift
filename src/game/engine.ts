@@ -940,6 +940,7 @@ export class GameEngine {
   private lastBiomeAnnounced = "dusk";
   private lastLighthouseTriggered = 0;
   private havenLight!: THREE.PointLight;
+  private fastStreak = 0;
   private frameTick = 0;
   private hudTimer = 0;
   private hudCache = {
@@ -1468,6 +1469,9 @@ export class GameEngine {
       const target = s.quality === "high" ? 0 : s.quality === "medium" ? 1 : 2;
       if (target !== this.quality) {
         this.quality = target;
+        this.frameAcc = 0;
+        this.frameN = 0;
+        this.fastStreak = 0;
         this.applyQuality();
       }
     }
@@ -1946,21 +1950,36 @@ export class GameEngine {
   }
 
   private monitor(ms: number) {
-    if (this.qualityLocked || ms > 250) return;
+    // Only adapt during active gameplay and ignore one-off compile/GC hitches
+    if (this.qualityLocked || this.state !== "playing" || ms > 60) return;
     if (this.warm < 90) {
       this.warm++;
       return;
     }
     this.frameAcc += ms;
     this.frameN++;
-    if (this.frameN >= (this.isMobile ? 70 : 100)) {
+    const win = this.isMobile ? 70 : 100;
+    if (this.frameN >= win) {
       const avg = this.frameAcc / this.frameN;
       this.frameAcc = 0;
       this.frameN = 0;
-      if (avg > (this.isMobile ? 20 : 21.5) && this.quality < this.levels.length - 1) {
+      const slowMs = this.isMobile ? 20 : 21.5;
+      const fastMs = 13.5;
+      if (avg > slowMs && this.quality < this.levels.length - 1) {
         this.quality++;
+        this.fastStreak = 0;
         this.applyQuality();
         this.warm = 30;
+      } else if (avg < fastMs && this.quality > 0) {
+        this.fastStreak++;
+        if (this.fastStreak >= 3) {
+          this.quality--;
+          this.fastStreak = 0;
+          this.applyQuality();
+          this.warm = 60;
+        }
+      } else {
+        this.fastStreak = 0;
       }
     }
   }

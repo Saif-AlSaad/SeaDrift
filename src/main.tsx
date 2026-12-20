@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
@@ -19,8 +20,12 @@ async function waitForFonts(): Promise<void> {
 }
 
 async function boot() {
+  const tasks: Promise<unknown>[] = [waitForFonts()];
+  if (Capacitor.isNativePlatform()) {
+    tasks.push(restoreProgressBackupIfNeeded());
+  }
   await Promise.race([
-    Promise.all([restoreProgressBackupIfNeeded(), waitForFonts()]),
+    Promise.all(tasks),
     new Promise<void>((resolve) => setTimeout(resolve, 400)),
   ]);
 
