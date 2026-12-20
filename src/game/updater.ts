@@ -46,43 +46,65 @@ export type UpdateCheckResult =
   | { available: true; info: UpdateInfo }
   | { available: false; reason: "up-to-date" | "offline" | "unsupported" };
 
-export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
+let lastUpdateCheckAt = 0;
+let inflightUpdateCheck: Promise<UpdateCheckResult> | null = null;
+const UPDATE_COOLDOWN_MS = 5 * 60 * 1000;
+
+export async function checkForAppUpdate(force = false): Promise<UpdateCheckResult> {
   if (typeof window === "undefined" || !Capacitor.isNativePlatform()) {
     return { available: false, reason: "unsupported" };
   }
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return { available: false, reason: "offline" };
   }
-  try {
-    const res = await AppUpdater.checkUpdate({ manifestUrl: UPDATE_MANIFEST_URL });
-    if (!res.online || !res.version) {
-      return { available: false, reason: "offline" };
-    }
-    if (res.version !== APP_BUILD_VERSION) {
-      return {
-        available: true,
-        info: {
-          version: res.version,
-          bundleUrl: res.bundleUrl || DEFAULT_BUNDLE_URL,
-          builtAt: res.builtAt,
-        },
-      };
-    }
+  if (inflightUpdateCheck) return inflightUpdateCheck;
+  const now = Date.now();
+  if (!force && now - lastUpdateCheckAt < UPDATE_COOLDOWN_MS) {
     return { available: false, reason: "up-to-date" };
-  } catch {
-    return { available: false, reason: "offline" };
   }
+  lastUpdateCheckAt = now;
+  inflightUpdateCheck = (async (): Promise<UpdateCheckResult> => {
+    try {
+      const res = await AppUpdater.checkUpdate({ manifestUrl: UPDATE_MANIFEST_URL });
+      if (!res.online || !res.version) {
+        return { available: false, reason: "offline" };
+      }
+      if (res.version !== APP_BUILD_VERSION) {
+        return {
+          available: true,
+          info: {
+            version: res.version,
+            bundleUrl: res.bundleUrl || DEFAULT_BUNDLE_URL,
+            builtAt: res.builtAt,
+          },
+        };
+      }
+      return { available: false, reason: "up-to-date" };
+    } catch {
+      return { available: false, reason: "offline" };
+    } finally {
+      inflightUpdateCheck = null;
+    }
+  })();
+  return inflightUpdateCheck;
 }
 
 export async function applyAppUpdate(info: UpdateInfo): Promise<void> {
-  await syncProgressBackup();
+  await flushProgressBackup();
   await AppUpdater.applyUpdate({
     bundleUrl: info.bundleUrl || DEFAULT_BUNDLE_URL,
     version: info.version,
   });
 }
 
-export async function syncProgressBackup(): Promise<void> {
+let backupDebounceTimer = 0;
+let backupFlushListenerAttached = false;
+
+async function flushProgressBackup(): Promise<void> {
+  if (backupDebounceTimer) {
+    window.clearTimeout(backupDebounceTimer);
+    backupDebounceTimer = 0;
+  }
   if (typeof window === "undefined" || !Capacitor.isNativePlatform()) return;
   try {
     const keys: Record<string, string> = {};
@@ -95,6 +117,24 @@ export async function syncProgressBackup(): Promise<void> {
   } catch {
     /* ignore native backup failures */
   }
+}
+
+export function syncProgressBackup(): void {
+  if (typeof window === "undefined" || !Capacitor.isNativePlatform()) return;
+  if (!backupFlushListenerAttached) {
+    backupFlushListenerAttached = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && backupDebounceTimer) void flushProgressBackup();
+    });
+    window.addEventListener("pagehide", () => {
+      if (backupDebounceTimer) void flushProgressBackup();
+    });
+  }
+  if (backupDebounceTimer) window.clearTimeout(backupDebounceTimer);
+  backupDebounceTimer = window.setTimeout(() => {
+    backupDebounceTimer = 0;
+    void flushProgressBackup();
+  }, 500);
 }
 
 export async function restoreProgressBackupIfNeeded(): Promise<boolean> {

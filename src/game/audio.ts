@@ -17,6 +17,21 @@ export class GameAudio {
   private canalAmbGain: GainNode | null = null;
   private rumbleGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
+  private noiseBuf: AudioBuffer | null = null;
+  private lastRumble = -1;
+  private lastRain = -1;
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuf && this.noiseBuf.sampleRate === ctx.sampleRate) {
+      return this.noiseBuf;
+    }
+    const len = Math.floor(ctx.sampleRate * 2.0);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+    return buf;
+  }
 
   constructor(muted: boolean, volume = 0.8) {
     this.muted = muted;
@@ -90,8 +105,9 @@ export class GameAudio {
       glideTo?: number;
     } = {},
   ) {
+    if (this.muted) return;
     const ctx = this.ensure();
-    if (!ctx || !this.master || this.muted) return;
+    if (!ctx || !this.master) return;
     const {
       type = "sine",
       peak = 0.14,
@@ -127,8 +143,9 @@ export class GameAudio {
     delay?: number;
     glideTo?: number;
   } = {}) {
+    if (this.muted) return;
     const ctx = this.ensure();
-    if (!ctx || !this.master || this.muted) return;
+    if (!ctx || !this.master) return;
     const {
       dur = 0.3,
       peak = 0.2,
@@ -139,12 +156,9 @@ export class GameAudio {
       glideTo,
     } = opts;
     const t0 = ctx.currentTime + delay;
-    const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = this.getNoiseBuffer(ctx);
+    src.loop = dur > 2.0;
     const filt = ctx.createBiquadFilter();
     filt.type = type;
     filt.frequency.setValueAtTime(freq, t0);
@@ -160,6 +174,7 @@ export class GameAudio {
       g.disconnect();
     };
     src.start(t0);
+    src.stop(t0 + dur + 0.05);
   }
 
   /** Wisp catch — pentatonic chime rising with combo. */
@@ -416,22 +431,17 @@ export class GameAudio {
     const panned = this.createPannedDest(pan);
     const dest = panned.node;
     const dur = 1.25;
-    const len = Math.floor(ctx.sampleRate * dur);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      const env = Math.sin((i / len) * Math.PI);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = this.getNoiseBuffer(ctx);
     const bp = ctx.createBiquadFilter();
     bp.type = "bandpass";
     bp.frequency.setValueAtTime(950, ctx.currentTime);
     bp.frequency.exponentialRampToValueAtTime(620, ctx.currentTime + dur);
     bp.Q.value = 1.1;
     const g = ctx.createGain();
-    g.gain.value = 0.028;
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.linearRampToValueAtTime(0.028, ctx.currentTime + dur * 0.45);
+    g.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + dur);
     src.connect(bp).connect(g).connect(dest);
     src.onended = () => {
       src.disconnect();
@@ -439,7 +449,8 @@ export class GameAudio {
       g.disconnect();
       panned.dispose();
     };
-    src.start();
+    src.start(ctx.currentTime);
+    src.stop(ctx.currentTime + dur + 0.05);
   }
 
   /** Wooden hull brushing against a canal stone quay wall. */
@@ -475,6 +486,9 @@ export class GameAudio {
     this.canalAmbGain = null;
     this.rumbleGain = null;
     this.rainGain = null;
+    this.noiseBuf = null;
+    this.lastRumble = -1;
+    this.lastRain = -1;
     if (this.master) {
       this.master.disconnect();
       this.master = null;
@@ -496,12 +510,16 @@ export class GameAudio {
 
   /** Whirlpool proximity rumble, 0..1. */
   setRumble(v: number) {
+    if (Math.abs(v - this.lastRumble) < 0.005) return;
+    this.lastRumble = v;
     if (this.ctx && this.rumbleGain)
       this.rumbleGain.gain.setTargetAtTime(v * 0.5, this.ctx.currentTime, 0.15);
   }
 
   /** Rain intensity, 0..1. */
   setRain(v: number) {
+    if (Math.abs(v - this.lastRain) < 0.005) return;
+    this.lastRain = v;
     if (this.ctx && this.rainGain)
       this.rainGain.gain.setTargetAtTime(v * 0.085, this.ctx.currentTime, 0.3);
   }

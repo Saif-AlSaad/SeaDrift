@@ -460,24 +460,41 @@ export default function App() {
         }
         if (comboEl.current) {
           const show = h.combo >= 2;
-          comboEl.current.style.opacity = show ? "1" : "0";
-          comboEl.current.style.transform = show ? "scale(1)" : "scale(0.6)";
-          if (comboNumEl.current) comboNumEl.current.textContent = `×${h.combo}`;
-          if (show && h.combo > lastCombo.current) {
-            for (const el of [comboNumEl.current, scoreEl.current]) {
-              if (!el) continue;
-              const cls = el === scoreEl.current ? "bump" : "combo-pop";
-              el.classList.remove(cls);
-              void el.offsetWidth;
-              el.classList.add(cls);
-            }
+          const prevShow = lastCombo.current >= 2;
+          if (show !== prevShow) {
+            comboEl.current.style.opacity = show ? "1" : "0";
+            comboEl.current.style.transform = show ? "scale(1)" : "scale(0.6)";
           }
-          if (comboBarEl.current)
+          if (comboNumEl.current && h.combo !== lastCombo.current) {
+            comboNumEl.current.textContent = `×${h.combo}`;
+          }
+          if (show && h.combo > lastCombo.current) {
+            comboNumEl.current?.animate?.(
+              [
+                { transform: "scale(1.42) rotate(-3deg)" },
+                { transform: "scale(1) rotate(0deg)" },
+              ],
+              { duration: 280, easing: "cubic-bezier(0.2, 0.7, 0.3, 1.5)" },
+            );
+            scoreEl.current?.animate?.(
+              [{ transform: "scale(1.18)" }, { transform: "scale(1)" }],
+              { duration: 240, easing: "cubic-bezier(0.2, 0.7, 0.3, 1.4)" },
+            );
+          }
+          if (comboBarEl.current && (show || prevShow)) {
             comboBarEl.current.style.transform = `scaleX(${Math.max(0, h.comboT / COMBO_WINDOW)})`;
+          }
         }
         lastCombo.current = h.combo;
-        if (energyEl.current) energyEl.current.style.width = `${h.energy}%`;
-        if (energyWrap.current) energyWrap.current.classList.toggle("energy-low", h.energy < 28);
+        if (energyEl.current) {
+          energyEl.current.style.transform = `scaleX(${Math.max(0, Math.min(1, h.energy / 100))})`;
+        }
+        if (energyWrap.current) {
+          const isLow = h.energy < 28;
+          if (energyWrap.current.classList.contains("energy-low") !== isLow) {
+            energyWrap.current.classList.toggle("energy-low", isLow);
+          }
+        }
       },
       onGameOver: (stats) => {
         if (settledRunId.current !== stats.runId) {
@@ -503,7 +520,10 @@ export default function App() {
       onPopup: (p) => {
         const id = ++popupId.current;
         setPopups((ps) => [...ps.slice(-8), { ...p, id }]);
-        window.setTimeout(() => setPopups((ps) => ps.filter((q) => q.id !== id)), 1000);
+        const tid = window.setTimeout(() => {
+          setPopups((ps) => ps.filter((q) => q.id !== id));
+        }, 1000);
+        unlockTimers.current.push(tid);
       },
       onFlash: (kind) => {
         const el =
@@ -631,6 +651,7 @@ export default function App() {
       window.clearTimeout(boatLackTimer.current);
       for (const tid of unlockTimers.current) window.clearTimeout(tid);
       previewManager.cancelWarmUp();
+      audio.dispose();
       engine.dispose();
       engineRef.current = null;
     };
@@ -1027,9 +1048,11 @@ export default function App() {
             >
               <div
                 ref={energyEl}
-                className="energy-fill h-full rounded-full"
+                className="energy-fill h-full origin-left rounded-full"
                 style={{
                   width: "100%",
+                  transform: "scaleX(1)",
+                  willChange: "transform",
                   background: "linear-gradient(90deg, #ff7a45 0%, #ffb454 55%, #ffd98a 100%)",
                   boxShadow: "0 0 14px rgba(255,158,69,0.65)",
                 }}

@@ -941,6 +941,16 @@ export class GameEngine {
   private lastLighthouseTriggered = 0;
   private havenLight!: THREE.PointLight;
   private frameTick = 0;
+  private hudTimer = 0;
+  private hudCache = {
+    score: 0,
+    wisps: 0,
+    combo: 1,
+    comboT: 0,
+    energy: 100,
+    dist: 0,
+    biome: "",
+  };
   private lastResizeW = 0;
   private lastResizeH = 0;
   private lastResizePr = 0;
@@ -6850,17 +6860,28 @@ export class GameEngine {
     this.gatherGlows(bz, lampLevel);
     this.updateRain(dt, cam);
 
-    // ---------- HUD ----------
+    // ---------- HUD (throttled ~15 Hz / on meaningful changes, zero allocation) ----------
     if (this.state === "playing") {
-      this.cb.onHud({
-        score: this.score,
-        wisps: this.wispsCaught,
-        combo: this.combo,
-        comboT: this.comboT,
-        energy: this.energy,
-        dist: Math.floor(-bz / 10),
-        biome: this.currentBiomeName,
-      });
+      this.hudTimer -= rawDt;
+      const dist = Math.floor(-bz / 10);
+      if (
+        this.hudTimer <= 0 ||
+        this.score !== this.hudCache.score ||
+        this.wispsCaught !== this.hudCache.wisps ||
+        this.combo !== this.hudCache.combo ||
+        dist !== this.hudCache.dist ||
+        this.currentBiomeName !== this.hudCache.biome
+      ) {
+        this.hudTimer = 0.066;
+        this.hudCache.score = this.score;
+        this.hudCache.wisps = this.wispsCaught;
+        this.hudCache.combo = this.combo;
+        this.hudCache.comboT = this.comboT;
+        this.hudCache.energy = this.energy;
+        this.hudCache.dist = dist;
+        this.hudCache.biome = this.currentBiomeName;
+        this.cb.onHud(this.hudCache);
+      }
     }
   }
 

@@ -62,15 +62,20 @@ export const DEFAULT_SETTINGS: GameSettings = {
   boatLevel: 1,
 };
 
+let cachedSettings: GameSettings | null = null;
+let cachedScores: ScoreEntry[] | null = null;
+
 export function loadSettings(): GameSettings {
+  if (cachedSettings) return cachedSettings;
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) {
       const legacyMute = localStorage.getItem(LEGACY_MUTE_KEY) === "1";
-      return { ...DEFAULT_SETTINGS, muted: legacyMute };
+      cachedSettings = { ...DEFAULT_SETTINGS, muted: legacyMute };
+      return cachedSettings;
     }
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
-    return {
+    cachedSettings = {
       volume:
         typeof parsed.volume === "number"
           ? Math.max(0, Math.min(1, parsed.volume))
@@ -115,12 +120,14 @@ export function loadSettings(): GameSettings {
           ? parsed.boatLevel
           : 1,
     };
+    return cachedSettings;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
 export function saveSettings(s: GameSettings) {
+  cachedSettings = s;
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
     localStorage.setItem(LEGACY_MUTE_KEY, s.muted ? "1" : "0");
@@ -245,18 +252,26 @@ export function unlockBoatWithLights(
 }
 
 export function loadScores(): ScoreEntry[] {
+  if (cachedScores) return cachedScores;
   try {
     const raw = localStorage.getItem(SCORES_KEY);
-    if (!raw) return [];
+    if (!raw) {
+      cachedScores = [];
+      return cachedScores;
+    }
     const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return [];
-    return arr
+    if (!Array.isArray(arr)) {
+      cachedScores = [];
+      return cachedScores;
+    }
+    cachedScores = arr
       .filter(
         (e): e is ScoreEntry =>
           e && typeof e.s === "number" && typeof e.t === "number",
       )
       .sort((a, b) => b.s - a.s)
       .slice(0, MAX_ENTRIES);
+    return cachedScores;
   } catch {
     return [];
   }
@@ -267,10 +282,12 @@ export function addScore(entry: ScoreEntry): {
   rank: number;
   isBest: boolean;
 } {
-  const prevBest = loadScores()[0]?.s ?? 0;
-  const list = [...loadScores(), entry]
+  const existing = loadScores();
+  const prevBest = existing[0]?.s ?? 0;
+  const list = [...existing, entry]
     .sort((a, b) => b.s - a.s)
     .slice(0, MAX_ENTRIES);
+  cachedScores = list;
   try {
     localStorage.setItem(SCORES_KEY, JSON.stringify(list));
     void syncProgressBackup();
@@ -282,6 +299,7 @@ export function addScore(entry: ScoreEntry): {
 }
 
 export function clearScores(): ScoreEntry[] {
+  cachedScores = [];
   try {
     localStorage.removeItem(SCORES_KEY);
     void syncProgressBackup();
