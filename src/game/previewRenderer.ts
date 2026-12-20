@@ -844,14 +844,16 @@ function createSkyAndWater(
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    depthTest: false,
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
     fog: false,
     uniforms: sharedUniforms,
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
         vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position = pos.xyww;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -917,7 +919,7 @@ function createSkyAndWater(
     `,
   });
   const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(opts.skyRadius ?? 700, 32, 16), skyMat);
-  skyMesh.renderOrder = -10;
+  skyMesh.renderOrder = 100;
   scene.add(skyMesh);
 
   // Fresnel wave water shader

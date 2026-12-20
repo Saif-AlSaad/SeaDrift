@@ -193,11 +193,27 @@ float waveH(vec2 p, float t) {
   h += 0.16 * sin((p.x * 0.90 - p.y * 0.45) * 0.42 + t * 1.90);
   return h;
 }
+vec2 waveGrad(vec2 p, float t) {
+  float k1 = 0.50 * 0.14 * cos((p.x * 1.00 + p.y * 0.35) * 0.14 + t * 0.80);
+  float k2 = 0.30 * 0.23 * cos((p.x * -0.60 + p.y * 1.00) * 0.23 + t * 1.15);
+  float k3 = 0.16 * 0.42 * cos((p.x * 0.90 - p.y * 0.45) * 0.42 + t * 1.90);
+  return vec2(
+    k1 * 1.00 + k2 * -0.60 + k3 * 0.90,
+    k1 * 0.35 + k2 * 1.00 + k3 * -0.45
+  );
+}
 float surfH(vec2 p) {
   float h = waveH(p, uTime) * uAmp;
   for (int i = 0; i < 2; i++) {
-    vec2 d = p - uWhirl[i].xy;
-    h -= uWhirl[i].w * ${WHIRL_DEPTH.toFixed(2)} * exp(-dot(d, d) / (uWhirl[i].z * uWhirl[i].z * ${WHIRL_K.toFixed(2)}));
+    float ws = uWhirl[i].w;
+    if (ws > 0.001) {
+      vec2 d = p - uWhirl[i].xy;
+      float d2 = dot(d, d);
+      float denom = uWhirl[i].z * uWhirl[i].z * ${WHIRL_K.toFixed(2)};
+      if (d2 < denom * 9.0) {
+        h -= ws * ${WHIRL_DEPTH.toFixed(2)} * exp(-d2 / denom);
+      }
+    }
   }
   return h;
 }
@@ -924,6 +940,10 @@ export class GameEngine {
   private lastBiomeAnnounced = "dusk";
   private lastLighthouseTriggered = 0;
   private havenLight!: THREE.PointLight;
+  private frameTick = 0;
+  private lastResizeW = 0;
+  private lastResizeH = 0;
+  private lastResizePr = 0;
   private pauseRenderDirty = false;
   private lighthouse!: THREE.Group;
   private lighthouseBeam!: THREE.Group;
@@ -1195,7 +1215,7 @@ export class GameEngine {
     }
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: this.isMobile,
       powerPreference: "high-performance",
     });
     this.renderer.setPixelRatio(this.levels[this.quality].dpr);
@@ -1259,7 +1279,9 @@ export class GameEngine {
     for (let i = 0; i < 2; i++) this.spawnPattern(-42 - i * 44);
 
     this.bindEvents();
-    this.onResize();
+    this.lastResizeW = w;
+    this.lastResizeH = h;
+    this.lastResizePr = this.renderer.getPixelRatio();
     if (window.location.search.includes("debug")) {
       (window as unknown as { __drift?: GameEngine }).__drift = this;
     }
@@ -1271,6 +1293,7 @@ export class GameEngine {
       const dt = Math.min(ms / 1000, 0.05);
       this.lastNow = now;
       if (this.state !== "paused") {
+        this.frameTick++;
         this.update(dt);
         this.monitor(ms);
         this.render();
@@ -1806,10 +1829,16 @@ export class GameEngine {
   private onResize = () => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
+    const pr = this.renderer.getPixelRatio();
+    if (w === this.lastResizeW && h === this.lastResizeH && pr === this.lastResizePr) return;
+    this.lastResizeW = w;
+    this.lastResizeH = h;
+    this.lastResizePr = pr;
     this.viewH = h;
     this.renderer.setSize(w, h);
     if (this.composer) {
-      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      const cpr = Math.min(pr, 1.5);
+      this.composer.setPixelRatio(cpr);
       this.composer.setSize(w, h);
     }
     this.camera.aspect = w / h;
@@ -1876,15 +1905,27 @@ export class GameEngine {
 
   private buildComposer(w: number, h: number) {
     if (!this.levels.some((l) => l.bloom)) return;
-    const pr = this.renderer.getPixelRatio();
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, {
-      type: THREE.HalfFloatType,
-      samples: 4,
-    });
+    const cpr = Math.min(this.renderer.getPixelRatio(), 1.5);
+    const rt = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.floor(w * cpr)),
+      Math.max(1, Math.floor(h * cpr)),
+      {
+        type: THREE.HalfFloatType,
+        samples: 2,
+      },
+    );
     const composer = new EffectComposer(this.renderer, rt);
+    composer.setPixelRatio(cpr);
     composer.addPass(new RenderPass(this.scene, this.camera));
-    // threshold above 1.15 keeps sun glare gentle while wisps & lantern still glow
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(w, h), 0.22, 0.46, 1.18));
+    // Half-resolution bloom cuts blur bandwidth by ~4× with virtually identical glow softness
+    composer.addPass(
+      new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+        0.22,
+        0.46,
+        1.18,
+      ),
+    );
     composer.addPass(new OutputPass());
     this.composer = composer;
   }
@@ -1925,7 +1966,8 @@ export class GameEngine {
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true,
+      depthFunc: THREE.LessEqualDepth,
       fog: false,
       defines: { FBM_OCT: this.isMobile ? 3 : 5 },
       uniforms: { ...this.U, uCloudShift: this.uCloudShift },
@@ -1933,7 +1975,8 @@ export class GameEngine {
         varying vec3 vDir;
         void main() {
           vDir = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 pos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = pos.xyww;
         }
       `,
       fragmentShader: /* glsl */ `
@@ -2036,14 +2079,15 @@ export class GameEngine {
     });
     this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(2600, 32, 16), mat);
     this.skyMesh.frustumCulled = false;
-    this.skyMesh.renderOrder = -10;
+    // Render after opaque geometry so occluded pixels skip cloud FBM math via Z-test
+    this.skyMesh.renderOrder = 100;
     this.scene.add(this.skyMesh);
   }
 
   private buildWater() {
     this.waterMat = new THREE.ShaderMaterial({
       fog: false,
-      defines: { NG: this.NG, FBM_OCT: 3 },
+      defines: { NG: this.NG },
       uniforms: {
         ...this.U,
         uDeep: { value: this.uDeepColor },
@@ -2086,28 +2130,52 @@ export class GameEngine {
           vec3 toCam = cameraPosition - vWorld;
           float dist = length(toCam);
           vec3 V = toCam / dist;
+          float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+          vec3 fogCol = skyColor(normalize(vec3(-V.x, 0.012, -V.z)));
+          if (fog > 0.985) {
+            gl_FragColor = vec4(fogCol, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+            return;
+          }
           float t = uTime;
 
-          // --- macro normal from the true wave field ---
-          float e = 0.3;
-          float h0 = surfH(p);
-          vec2 grad = vec2(surfH(p + vec2(e, 0.0)) - h0, surfH(p + vec2(0.0, e)) - h0) / e;
+          // --- analytical macro normal from the true wave field (no 3× finite difference) ---
+          float h0 = waveH(p, t) * uAmp;
+          vec2 grad = waveGrad(p, t) * uAmp;
+          for (int i = 0; i < 2; i++) {
+            float ws = uWhirl[i].w;
+            if (ws > 0.001) {
+              vec2 d = p - uWhirl[i].xy;
+              float d2 = dot(d, d);
+              float denom = uWhirl[i].z * uWhirl[i].z * ${WHIRL_K.toFixed(2)};
+              if (d2 < denom * 9.0) {
+                float w = ws * ${WHIRL_DEPTH.toFixed(2)} * exp(-d2 / denom);
+                h0 -= w;
+                grad += d * (2.0 * w / denom);
+              }
+            }
+          }
 
           // --- detail ripples (analytic), faded with distance ---
-          vec2 q = p + 0.7 * vec2(sin(p.y * 0.21 + t * 0.35), cos(p.x * 0.17 - t * 0.3));
           float fMid = exp(-dist * 0.007);
           float fFine = exp(-dist * 0.03);
-          vec2 g = vec2(0.0);
-          g += dw(q, vec2(0.80, 0.60), 0.9, 0.060, t * 1.6) * fMid;
-          g += dw(q, vec2(-0.55, 0.83), 1.3, 0.045, t * 1.9) * fMid;
-          g += dw(q, vec2(0.30, -0.95), 1.9, 0.030, t * 2.3) * fMid;
-          g += dw(q, vec2(-0.92, -0.38), 2.9, 0.018, t * 2.9) * fFine;
-          g += dw(q, vec2(0.66, 0.75), 4.3, 0.012, t * 3.6) * fFine;
-          g += dw(q, vec2(-0.20, 0.98), 6.1, 0.008, t * 4.4) * fFine;
-          vec2 np = q * 2.1 + vec2(t * 0.5, -t * 0.35);
-          float na = vnoise(np);
-          g += vec2(vnoise(np + vec2(0.3, 0.0)) - na, vnoise(np + vec2(0.0, 0.3)) - na) * 0.5 * fFine;
-          grad += g * (1.0 + uStorm * 1.1);
+          if (fMid > 0.02) {
+            vec2 q = p + 0.7 * vec2(sin(p.y * 0.21 + t * 0.35), cos(p.x * 0.17 - t * 0.3));
+            vec2 g = vec2(0.0);
+            g += dw(q, vec2(0.80, 0.60), 0.9, 0.060, t * 1.6) * fMid;
+            g += dw(q, vec2(-0.55, 0.83), 1.3, 0.045, t * 1.9) * fMid;
+            g += dw(q, vec2(0.30, -0.95), 1.9, 0.030, t * 2.3) * fMid;
+            if (fFine > 0.02) {
+              g += dw(q, vec2(-0.92, -0.38), 2.9, 0.018, t * 2.9) * fFine;
+              g += dw(q, vec2(0.66, 0.75), 4.3, 0.012, t * 3.6) * fFine;
+              g += dw(q, vec2(-0.20, 0.98), 6.1, 0.008, t * 4.4) * fFine;
+              vec2 np = q * 2.1 + vec2(t * 0.5, -t * 0.35);
+              float na = vnoise(np);
+              g += vec2(vnoise(np + vec2(0.3, 0.0)) - na, vnoise(np + vec2(0.0, 0.3)) - na) * 0.5 * fFine;
+            }
+            grad += g * (1.0 + uStorm * 1.1);
+          }
           vec3 N = normalize(vec3(-grad.x, 1.0, -grad.y));
 
           // --- reflection / body ---
@@ -2168,11 +2236,15 @@ export class GameEngine {
           col += glowDiff * (uScatter * 1.6 + 0.07);
 
           // --- foam: crests, hull wash, kelvin wake ---
-          float fn = vnoise(p * 1.1 + vec2(t * 0.25, t * 0.1)) * 0.6 + vnoise(p * 3.3 - vec2(t * 0.3)) * 0.4;
+          vec2 bp = p - uBoat.xy;
+          bool inWake = bp.y > -4.0 && bp.y < 70.0 && abs(bp.x) < 40.0;
+          float fn = 0.5;
+          if (fMid > 0.05 || inWake || uStorm > 0.05) {
+            fn = vnoise(p * 1.1 + vec2(t * 0.25, t * 0.1)) * 0.6 + vnoise(p * 3.3 - vec2(t * 0.3)) * 0.4;
+          }
           float foam = smoothstep(0.5, 0.95, h0 / max(uAmp, 0.5)) * smoothstep(0.38, 0.75, fn) * (0.1 + uStorm * 0.8);
 
-          vec2 bp = p - uBoat.xy;
-          if (bp.y > -4.0 && bp.y < 70.0 && abs(bp.x) < 40.0) {
+          if (inWake) {
             float back = max(bp.y, 0.0);
             float ax = abs(bp.x + uBoat.z * back);
             float qa = (ax - (0.6 + back * 0.3)) / (0.26 + back * 0.04);
@@ -2224,9 +2296,7 @@ export class GameEngine {
 
           col *= 1.0 + uFlash * 0.5;
 
-          // --- aerial perspective into the sky at the horizon ---
-          vec3 fogCol = skyColor(normalize(vec3(-V.x, 0.012, -V.z)));
-          float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+          // --- aerial perspective into the sky at the horizon (reusing precomputed fogCol/fog) ---
           col = mix(col, fogCol, fog);
 
           gl_FragColor = vec4(col, 1.0);
@@ -2236,7 +2306,7 @@ export class GameEngine {
       `,
     });
     this.waterMesh = new THREE.Mesh(
-      makeWaterGeometry(this.isMobile ? 120 : 180, 1200, 2.45),
+      makeWaterGeometry(this.isMobile ? 96 : 140, 1200, 2.45),
       this.waterMat,
     );
     this.waterMesh.frustumCulled = false;
@@ -2971,6 +3041,7 @@ export class GameEngine {
       metalness: 0.08,
       transparent: true,
       opacity: 0.94,
+      depthWrite: false,
     });
     const crestFoamGeo = new THREE.PlaneGeometry(10.6, 1.5);
     crestFoamGeo.rotateX(-Math.PI / 2.6);
@@ -3062,6 +3133,7 @@ export class GameEngine {
       transparent: true,
       opacity: 0.92,
       roughness: 0.3,
+      depthWrite: false,
       fog: false,
     });
     const jellyGlowMat = new THREE.SpriteMaterial({
@@ -3459,7 +3531,7 @@ export class GameEngine {
           vA = aAlpha;
           vC = aColor;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = min(aSize * uScale / max(0.1, -mv.z), 96.0);
+          gl_PointSize = min(aSize * uScale / max(0.1, -mv.z), ${this.isMobile ? "64.0" : "96.0"});
           gl_Position = projectionMatrix * mv;
         }
       `,
@@ -4025,23 +4097,29 @@ export class GameEngine {
     }
     if (fernDirty) this.mFernInst.instanceMatrix.needsUpdate = true;
 
-    // Recycle & float water lilies gently on river surface
+    // Recycle & float water lilies gently on river surface (reposition checks every frame, wave bob at 30 Hz)
+    const bobLilies = (this.frameTick & 1) === 0;
+    let lilyDirty = false;
     for (let i = 0; i < this.mLilies.length; i++) {
       const l = this.mLilies[i];
-      if (l.z > behind) {
+      const wrapped = l.z > behind;
+      if (wrapped) {
         const side = Math.random() < 0.5 ? -1 : 1;
         l.x = side * (12.8 + Math.random() * 4.5);
         l.z = bz - (140 + Math.random() * 55);
         l.yaw = Math.random() * Math.PI * 2;
         l.scale = 0.8 + Math.random() * 0.65;
       }
-      d.position.set(l.x, this.surf(l.x, l.z), l.z);
-      d.rotation.set(Math.sin(this.t * 1.1 + i) * 0.04, l.yaw, Math.cos(this.t * 0.9 + i) * 0.04);
-      d.scale.setScalar(l.scale);
-      d.updateMatrix();
-      this.mLilyInst.setMatrixAt(i, d.matrix);
+      if (wrapped || bobLilies) {
+        d.position.set(l.x, this.surf(l.x, l.z), l.z);
+        d.rotation.set(Math.sin(this.t * 1.1 + i) * 0.04, l.yaw, Math.cos(this.t * 0.9 + i) * 0.04);
+        d.scale.setScalar(l.scale);
+        d.updateMatrix();
+        this.mLilyInst.setMatrixAt(i, d.matrix);
+        lilyDirty = true;
+      }
     }
-    this.mLilyInst.instanceMatrix.needsUpdate = true;
+    if (lilyDirty) this.mLilyInst.instanceMatrix.needsUpdate = true;
 
     // Recycle sparse cyan-turquoise bioluminescent bank plants
     let bioDirty = false;
@@ -4098,7 +4176,7 @@ export class GameEngine {
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           float dist = max(-mv.z, 1.0);
-          gl_PointSize = clamp(uScale * 5.2 / dist, 2.0, 110.0);
+          gl_PointSize = clamp(uScale * 5.2 / dist, 2.0, ${this.isMobile ? "72.0" : "110.0"});
           vA = smoothstep(260.0, 20.0, dist);
           gl_Position = projectionMatrix * mv;
         }
@@ -4144,11 +4222,9 @@ export class GameEngine {
       const initGeos = [b.brick, b.stone, b.paint, b.roof, b.glass];
       const meshes = mats.map((mt, mi) => {
         const mesh = new THREE.Mesh(initGeos[mi], mt);
-        mesh.frustumCulled = false;
         return mesh;
       });
       const glow = new THREE.Points(initGlows[i % initGlows.length], this.canalGlowMat);
-      glow.frustumCulled = false;
       for (const x of meshes) group.add(x);
       group.add(glow);
       this.canalGroup.add(group);
@@ -4316,7 +4392,11 @@ export class GameEngine {
       if (w.strength <= 0) continue;
       const dx = x - w.x;
       const dz = z - w.z;
-      h -= w.strength * WHIRL_DEPTH * Math.exp(-(dx * dx + dz * dz) / (w.r * w.r * WHIRL_K));
+      const d2 = dx * dx + dz * dz;
+      const denom = w.r * w.r * WHIRL_K;
+      if (d2 < denom * 9) {
+        h -= w.strength * WHIRL_DEPTH * Math.exp(-d2 / denom);
+      }
     }
     return h;
   }
@@ -5033,25 +5113,33 @@ export class GameEngine {
       this.seaNextLandmarkZ -= 125 + Math.random() * 45;
     }
     if (this.seaLanternMeshes.length) {
+      const updateLanternBob = (this.frameTick & 1) === 0;
+      let lanternDirty = false;
       const dummy = this.seaLanternDummy;
       for (let i = 0; i < this.seaLanternData.length; i++) {
         const l = this.seaLanternData[i];
-        if (l.z > bz + 25) {
+        const wrapped = l.z > bz + 25;
+        if (wrapped) {
           const side = i % 2 === 0 ? -1 : 1;
           l.x = side * (16.5 + Math.random() * 14.5);
           l.z = bz - 220 - Math.random() * 80;
         }
-        const wh = this.surf(l.x, l.z) * 0.55;
-        dummy.position.set(l.x, wh + Math.sin(this.t * 1.3 * l.sway + l.phase) * 0.05, l.z);
-        dummy.rotation.set(
-          Math.sin(this.t * l.sway + l.phase) * 0.05,
-          l.phase,
-          Math.cos(this.t * 0.85 * l.sway + l.phase) * 0.05,
-        );
-        dummy.updateMatrix();
-        for (const m of this.seaLanternMeshes) m.setMatrixAt(i, dummy.matrix);
+        if (wrapped || updateLanternBob) {
+          const wh = this.surf(l.x, l.z) * 0.55;
+          dummy.position.set(l.x, wh + Math.sin(this.t * 1.3 * l.sway + l.phase) * 0.05, l.z);
+          dummy.rotation.set(
+            Math.sin(this.t * l.sway + l.phase) * 0.05,
+            l.phase,
+            Math.cos(this.t * 0.85 * l.sway + l.phase) * 0.05,
+          );
+          dummy.updateMatrix();
+          for (const m of this.seaLanternMeshes) m.setMatrixAt(i, dummy.matrix);
+          lanternDirty = true;
+        }
       }
-      for (const m of this.seaLanternMeshes) m.instanceMatrix.needsUpdate = true;
+      if (lanternDirty) {
+        for (const m of this.seaLanternMeshes) m.instanceMatrix.needsUpdate = true;
+      }
     }
   }
 
