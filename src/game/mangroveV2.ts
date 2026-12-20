@@ -209,7 +209,7 @@ export function makeMangroveBarkTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 1);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -1014,19 +1014,35 @@ export function makeMangroveBankGeometry(seed = 7.7, length = 48): THREE.BufferG
     c = mixC(c, MOSS, clamp((x - 8) / 8, 0, 1) * 0.55);
     return c;
   };
-  const P = (i: number, j: number) => {
-    const x = lerp(X0, X1, i / NX), z = lerp(-length / 2, length / 2, j / NZ);
-    return v3(x, hAt(x, z), z);
-  };
-  const N = (i: number, j: number) => {
-    const a = P(Math.min(NX, i + 1), j), b = P(Math.max(0, i - 1), j), c = P(i, Math.min(NZ, j + 1)), d = P(i, Math.max(0, j - 1));
-    return new THREE.Vector3().crossVectors(new THREE.Vector3().subVectors(c, d), new THREE.Vector3().subVectors(a, b)).normalize();
-  };
+  // Precompute grid heights & normals once (avoids 16× redundant fbm3 evaluations per quad)
+  const pts: THREE.Vector3[] = new Array((NX + 1) * (NZ + 1));
+  const nors: THREE.Vector3[] = new Array((NX + 1) * (NZ + 1));
+  const cols: RGB[] = new Array((NX + 1) * (NZ + 1));
+  const idxG = (i: number, j: number) => j * (NX + 1) + i;
+  for (let j = 0; j <= NZ; j++) {
+    const z = lerp(-length / 2, length / 2, j / NZ);
+    for (let i = 0; i <= NX; i++) {
+      const x = lerp(X0, X1, i / NX);
+      const y = hAt(x, z);
+      pts[idxG(i, j)] = v3(x, y, z);
+      cols[idxG(i, j)] = colAt(x, y, z);
+    }
+  }
+  for (let j = 0; j <= NZ; j++) {
+    for (let i = 0; i <= NX; i++) {
+      const a = pts[idxG(Math.min(NX, i + 1), j)];
+      const b = pts[idxG(Math.max(0, i - 1), j)];
+      const c = pts[idxG(i, Math.min(NZ, j + 1))];
+      const d = pts[idxG(i, Math.max(0, j - 1))];
+      nors[idxG(i, j)] = new THREE.Vector3()
+        .crossVectors(new THREE.Vector3().subVectors(c, d), new THREE.Vector3().subVectors(a, b))
+        .normalize();
+    }
+  }
   for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-    const q = [[i, j], [i, j + 1], [i + 1, j], [i + 1, j + 1]].map(([a, b]) => ({ p: P(a, b), n: N(a, b) }));
-    const cc = q.map((o) => colAt(o.p.x, o.p.y, o.p.z));
-    raw.triN(q[0].p, q[1].p, q[2].p, q[0].n, q[1].n, q[2].n, cc[0], cc[1], cc[2]);
-    raw.triN(q[2].p, q[1].p, q[3].p, q[2].n, q[1].n, q[3].n, cc[2], cc[1], cc[3]);
+    const i0 = idxG(i, j), i1 = idxG(i, j + 1), i2 = idxG(i + 1, j), i3 = idxG(i + 1, j + 1);
+    raw.triN(pts[i0], pts[i1], pts[i2], nors[i0], nors[i1], nors[i2], cols[i0], cols[i1], cols[i2]);
+    raw.triN(pts[i2], pts[i1], pts[i3], nors[i2], nors[i1], nors[i3], cols[i2], cols[i1], cols[i3]);
   }
   // pencil roots, thicker near the water
   for (let i = 0; i < 180; i++) {

@@ -2460,7 +2460,7 @@ export class GameEngine {
 
   private buildBoat(glowTex: THREE.Texture, level: BoatLevel = this.boatLevel) {
     const boat = new THREE.Group();
-    const skin = makeBoatSkin(level);
+    const skin = makeBoatSkin(level, this.isMobile);
     const woodMat = skin.wood;
     const deckMat = skin.deck;
     const hullMat = skin.hull;
@@ -4160,7 +4160,7 @@ export class GameEngine {
 
   private buildCanalCorridor() {
     const q = this.isMobile ? "low" : "high";
-    this.canalMaterials = makeCanalMaterials();
+    this.canalMaterials = makeCanalMaterials(this.isMobile);
     this.canalGlowMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,

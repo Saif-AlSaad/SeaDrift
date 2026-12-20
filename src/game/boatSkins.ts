@@ -199,10 +199,11 @@ function clothTexture(o: ClothOpt): THREE.CanvasTexture {
 
 /* ---------------- materials per level ---------------- */
 
-export function makeBoatSkin(level: BoatLevel): BoatSkin {
+export function makeBoatSkin(level: BoatLevel, lowTier = false): BoatSkin {
   const DS = THREE.DoubleSide;
   const mk = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
-  const phys = (o: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial(o);
+  const phys = (o: THREE.MeshPhysicalMaterialParameters) =>
+    lowTier ? new THREE.MeshStandardMaterial(o) : new THREE.MeshPhysicalMaterial(o);
 
   let woodT: THREE.Texture, deckT: THREE.Texture, hullT: THREE.Texture, cloth: THREE.Texture;
   let hull: THREE.MeshStandardMaterial;
