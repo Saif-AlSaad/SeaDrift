@@ -34,6 +34,7 @@ import {
 import {
   type SeaMaterials,
   createSeaMaterials,
+  disposeSeaMaterials,
   makeCoralReefGroup,
   makeFloatingLanternGroup,
   makeSeaArchGroup,
@@ -1033,7 +1034,7 @@ function createSkyAndWater(
     `,
   });
 
-  const water = new THREE.Mesh(makeWaterGrid(110, opts.waterHalf ?? 420, 2.3), waterMat);
+  const water = new THREE.Mesh(makeWaterGrid(48, opts.waterHalf ?? 420, 2.3), waterMat);
   water.frustumCulled = false;
   scene.add(water);
 
@@ -1906,6 +1907,7 @@ function buildCanalPreviewScene(
 
 interface TargetEntry {
   canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D | null;
   kind: "env" | "boat";
   mode: EnvironmentMode;
   level: BoatLevel;
@@ -2014,20 +2016,18 @@ class PreviewManager {
     return rig;
   }
 
-  /** Pre-warm WebGL preview cards across staggered idle slices while on the Home screen. */
-  warmUp() {
-    if (this.failed || this.warmTimer || this.warmStep >= 4) return;
-    const stepDelay = this.warmStep === 0 ? 380 : 90;
+  /** Pre-warm only the active mode preview card across idle slices while on the Home screen. */
+  warmUp(activeMode: EnvironmentMode = "sea") {
+    if (this.failed || this.warmTimer || this.warmStep >= 2) return;
+    const stepDelay = this.warmStep === 0 ? 450 : 120;
     this.warmTimer = window.setTimeout(() => {
       this.warmTimer = 0;
       if (this.failed) return;
       if (this.warmStep === 0) this.ensureRenderer();
-      else if (this.warmStep === 1) this.ensureRig("sea");
-      else if (this.warmStep === 2) this.ensureRig("mangrove");
-      else if (this.warmStep === 3) this.ensureRig("canal");
+      else if (this.warmStep === 1) this.ensureRig(activeMode);
       this.warmStep++;
-      if (this.warmStep < 4 && !this.targets.size) {
-        this.warmUp();
+      if (this.warmStep < 2 && !this.targets.size) {
+        this.warmUp(activeMode);
       }
     }, stepDelay);
   }
@@ -2039,13 +2039,110 @@ class PreviewManager {
     }
   }
 
+  /** Dispose all cached preview rigs, textures, materials, and the 2nd WebGLRenderer during gameplay. */
+  disposeAll() {
+    this.cancelWarmUp();
+    if (this.raf) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+    this.targets.clear();
+
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    const disposedTexs = new Set<THREE.Texture>();
+    const texKeys = [
+      "map",
+      "alphaMap",
+      "aoMap",
+      "bumpMap",
+      "emissiveMap",
+      "envMap",
+      "lightMap",
+      "metalnessMap",
+      "normalMap",
+      "roughnessMap",
+      "specularMap",
+    ] as const;
+
+    const disposeRig = (rig: PreviewSceneRig | null | undefined) => {
+      if (!rig) return;
+      rig.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry && !disposedGeos.has(m.geometry)) {
+          disposedGeos.add(m.geometry);
+          m.geometry.dispose();
+        }
+        const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+        const list = Array.isArray(mat) ? mat : mat ? [mat] : [];
+        for (const x of list) {
+          if (disposedMats.has(x)) continue;
+          disposedMats.add(x);
+          const anyMat = x as unknown as Record<string, unknown>;
+          for (const k of texKeys) {
+            const tex = anyMat[k];
+            if (tex instanceof THREE.Texture && !disposedTexs.has(tex)) {
+              disposedTexs.add(tex);
+              tex.dispose();
+            }
+          }
+          x.dispose();
+        }
+      });
+    };
+
+    disposeRig(this.seaRig);
+    disposeRig(this.mangroveRig);
+    disposeRig(this.canalRig);
+    disposeRig(this.boatRigs[1]);
+    disposeRig(this.boatRigs[2]);
+    disposeRig(this.boatRigs[3]);
+    this.seaRig = null;
+    this.mangroveRig = null;
+    this.canalRig = null;
+    this.boatRigs = {};
+
+    if (this.seaMats) {
+      disposeSeaMaterials(this.seaMats);
+      this.seaMats = null;
+    }
+    if (this.textures) {
+      for (const tex of [
+        this.textures.wood,
+        this.textures.deck,
+        this.textures.cloth,
+        this.textures.bark,
+        this.textures.glow,
+      ]) {
+        if (!disposedTexs.has(tex)) {
+          disposedTexs.add(tex);
+          tex.dispose();
+        }
+      }
+      this.textures = null;
+    }
+    if (this.renderer) {
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+    this.warmStep = 0;
+  }
+
   register(
     canvas: HTMLCanvasElement,
     mode: EnvironmentMode,
     locked: boolean,
   ) {
     this.cancelWarmUp();
-    this.targets.set(canvas, { canvas, kind: "env", mode, level: 1, locked, yawOffset: 0 });
+    this.targets.set(canvas, {
+      canvas,
+      ctx: canvas.getContext("2d"),
+      kind: "env",
+      mode,
+      level: 1,
+      locked,
+      yawOffset: 0,
+    });
     if (!this.raf && this.ensureRenderer()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
@@ -2054,7 +2151,15 @@ class PreviewManager {
 
   registerBoat(canvas: HTMLCanvasElement, level: BoatLevel, locked: boolean, yawOffset = 0) {
     this.cancelWarmUp();
-    this.targets.set(canvas, { canvas, kind: "boat", mode: "sea", level, locked, yawOffset });
+    this.targets.set(canvas, {
+      canvas,
+      ctx: canvas.getContext("2d"),
+      kind: "boat",
+      mode: "sea",
+      level,
+      locked,
+      yawOffset,
+    });
     if (!this.raf && this.ensureRenderer()) {
       this.lastDraw = 0;
       this.raf = requestAnimationFrame(this.loop);
@@ -2093,13 +2198,10 @@ class PreviewManager {
     let builtThisFrame = false;
 
     for (const entry of this.targets.values()) {
-      const { canvas, kind, mode, level, locked, yawOffset } = entry;
+      const { canvas, ctx, kind, mode, level, locked, yawOffset } = entry;
       const w = canvas.width;
       const h = canvas.height;
-      if (w < 4 || h < 4) continue;
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) continue;
+      if (w < 4 || h < 4 || !ctx) continue;
 
       const key: PreviewRigKey =
         kind === "boat"

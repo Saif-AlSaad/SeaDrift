@@ -526,7 +526,7 @@ export default function App() {
       },
     });
     engineRef.current = engine;
-    previewManager.warmUp();
+    previewManager.warmUp(initial.environment ?? "sea");
 
     const unlock = () => {
       audioRef.current?.ensure();
@@ -571,6 +571,7 @@ export default function App() {
             history.pushState({ drift: 1 }, "");
             histArmed.current = true;
           }
+          previewManager.disposeAll();
           engine.startRun();
         }
       }
@@ -720,6 +721,7 @@ export default function App() {
     audioRef.current?.startAmbient();
     audioRef.current?.click();
     updateSettings({ environment: env });
+    previewManager.disposeAll();
     engineRef.current?.startRun(env);
   };
   const togglePause = () => {
@@ -733,6 +735,7 @@ export default function App() {
     setModal("none");
     armHistory();
     audioRef.current?.click();
+    previewManager.disposeAll();
     engineRef.current?.startRun();
   };
   const toModes = () => {
@@ -1243,11 +1246,13 @@ export default function App() {
                     {/* Midnight Mangrove visual preview banner */}
                     <div className="relative h-48 sm:h-52 w-full overflow-hidden bg-[#06181a]">
                       <div className="h-full w-full transition-transform duration-700 ease-out group-hover:scale-[1.03]">
-                        <EnvironmentPreview
-                          mode="mangrove"
-                          locked={!mangroveUnlocked}
-                          className="h-full w-full"
-                        />
+                        {modal !== "unlock" && (
+                          <EnvironmentPreview
+                            mode="mangrove"
+                            locked={!mangroveUnlocked}
+                            className="h-full w-full"
+                          />
+                        )}
                       </div>
                       {/* Atmospheric vignette & seamless bottom melt */}
                       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,transparent_48%,rgba(4,20,19,0.55)_100%)]" />

@@ -160,14 +160,10 @@ canvas {
 @keyframes breatheGlow {
   0%,
   100% {
-    text-shadow:
-      0 0 24px rgba(255, 180, 84, 0.35),
-      0 0 90px rgba(255, 122, 69, 0.18);
+    opacity: 0.92;
   }
   50% {
-    text-shadow:
-      0 0 40px rgba(255, 180, 84, 0.6),
-      0 0 130px rgba(255, 122, 69, 0.32);
+    opacity: 1;
   }
 }
 
@@ -183,12 +179,10 @@ canvas {
 @keyframes lampPulse {
   0%,
   100% {
-    box-shadow: 0 0 12px rgba(255, 122, 69, 0.7);
     opacity: 1;
   }
   50% {
-    box-shadow: 0 0 26px rgba(255, 60, 40, 0.95);
-    opacity: 0.75;
+    opacity: 0.62;
   }
 }
 
@@ -211,7 +205,11 @@ canvas {
   animation: popIn 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 .title-glow {
+  text-shadow:
+    0 0 26px rgba(255, 180, 84, 0.42),
+    0 0 70px rgba(255, 122, 69, 0.22);
   animation: breatheGlow 4.5s ease-in-out infinite;
+  will-change: opacity;
 }
 .bump {
   animation: bump 0.28s cubic-bezier(0.2, 0.7, 0.3, 1.4);
@@ -243,7 +241,7 @@ canvas {
 }
 
 .panel {
-  background: rgba(5, 20, 26, 0.82);
+  background: rgba(5, 20, 26, 0.88);
   border: 1px solid rgba(233, 245, 239, 0.12);
   border-radius: 14px;
   box-shadow:
@@ -391,11 +389,9 @@ input[type="range"] {
 @keyframes modalBackdropFade {
   0% {
     opacity: 0;
-    backdrop-filter: blur(0px);
   }
   100% {
     opacity: 1;
-    backdrop-filter: blur(10px);
   }
 }
 
@@ -420,15 +416,31 @@ input[type="range"] {
 }
 
 .glass-modal {
-  background: rgba(4, 18, 24, 0.88);
+  background: rgba(4, 18, 24, 0.90);
   border: 1px solid rgba(233, 245, 239, 0.12);
   border-radius: 20px;
   box-shadow:
     0 24px 70px rgba(0, 0, 0, 0.65),
     0 4px 20px rgba(0, 0, 0, 0.35),
     inset 0 1px 0 rgba(233, 245, 239, 0.12);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* Disable expensive multi-pass backdrop blur on mobile touch GPUs */
+@media (pointer: coarse) {
+  .panel,
+  .glass-modal,
+  [class*="backdrop-blur"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .panel {
+    background: rgba(5, 20, 26, 0.94);
+  }
+  .glass-modal {
+    background: rgba(4, 18, 24, 0.95);
+  }
 }
 
 .settings-card {
