@@ -1192,7 +1192,7 @@ export function makeGatorGroup(): RiverGatorRig {
 export interface SpiritHavenRig {
   group: THREE.Group;
   auraMat: THREE.MeshBasicMaterial;
-  light: THREE.PointLight;
+  light: THREE.PointLight | null;
 }
 
 const LEAF_SPIRIT: LeafStyle = { top: [0.05, 0.27, 0.2], tip: [0.18, 0.78, 0.62], under: [0.1, 0.4, 0.34], young: [0.5, 0.95, 0.75], len: 1.5, wid: 0.62 };
@@ -1201,7 +1201,7 @@ const LEAF_SPIRIT: LeafStyle = { top: [0.05, 0.27, 0.2], tip: [0.18, 0.78, 0.62]
  * Sacred spirit tree: twin banyan-like giants whose braided trunks meet over the river, a curtain of
  * luminous aerial roots, teal-lit leaf crowns and drifting blossom orbs. Same footprint, aura and light.
  */
-export function makeSpiritTreeHavenGroup(barkTex: THREE.CanvasTexture): SpiritHavenRig {
+export function makeSpiritTreeHavenGroup(barkTex: THREE.CanvasTexture, includeLight = true): SpiritHavenRig {
   const group = new THREE.Group();
   const rnd = seededRand(77.7);
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, bumpMap: barkTex, bumpScale: 0.35, vertexColors: true, roughness: 0.72 });
@@ -1214,10 +1214,10 @@ export function makeSpiritTreeHavenGroup(barkTex: THREE.CanvasTexture): SpiritHa
     return mixC(c, [0.15, 0.75, 0.62], vein * 0.55);
   };
   const bark: THREE.BufferGeometry[] = [];
-  const rb = new Raw();
   const rc = new Raw();
   const orbs: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
+    const rb = new Raw();
     const path = [v3(side * 19.5, -1.8, 0), v3(side * 16.5, 4.5, side * 0.6), v3(side * 10.5, 9.8, 0), v3(side * 3.5, 11.8, -side * 0.4), v3(0, 11.5, 0)];
     const rads: Array<[number, number, number]> = [[0.85, 0.26, 0], [0.5, 0.18, 2.1], [0.38, 0.14, 4.2]];
     rads.forEach(([r0, r1, ph], k) => {
@@ -1270,7 +1270,16 @@ export function makeSpiritTreeHavenGroup(barkTex: THREE.CanvasTexture): SpiritHa
     }
   }
   group.add(new THREE.Mesh(finish([rc.build()]), canopyMat));
-  const orbGeo = mergeGeometries(orbs.map((o) => { const n = o.index ? o.toNonIndexed() : o; n.deleteAttribute("uv"); return n; }), false);
+  const orbParts = orbs.map((o) => {
+    const n = o.index ? o.toNonIndexed() : o;
+    n.deleteAttribute("uv");
+    return n;
+  });
+  const orbGeo = mergeGeometries(orbParts, false);
+  for (let i = 0; i < orbs.length; i++) {
+    if (orbParts[i] !== orbs[i]) orbParts[i].dispose();
+    orbs[i].dispose();
+  }
   if (orbGeo) group.add(new THREE.Mesh(orbGeo, blossomMat));
 
   const auraGeo = new THREE.PlaneGeometry(31, 2.2);
@@ -1279,8 +1288,10 @@ export function makeSpiritTreeHavenGroup(barkTex: THREE.CanvasTexture): SpiritHa
   const aura = new THREE.Mesh(auraGeo, auraMat);
   aura.position.y = 0.14;
   group.add(aura);
-  const light = new THREE.PointLight(0x43e6c1, 85, 55, 1.5);
-  light.position.set(0, 9.5, 0);
-  group.add(light);
+  const light = includeLight ? new THREE.PointLight(0x43e6c1, 85, 55, 1.5) : null;
+  if (light) {
+    light.position.set(0, 9.5, 0);
+    group.add(light);
+  }
   return { group, auraMat, light };
 }

@@ -951,7 +951,9 @@ function buildTower(b: Buckets, tx: number, ty: number, tz: number, brick: RGB, 
     b.stone.box(ap - 0.1, yL + 1.3, -0.72, ap + 0.1, yL + 1.45, 0.72, trim, TILE, 2);
     placeAll(b, m, (k * Math.PI) / 4, 0, 0, 0);
   }
-  b.paint.geo(new THREE.CylinderGeometry(3.15, 3.15, 0.35, 8), new THREE.Matrix4().makeTranslation(0, yL + 6.75, 0), GOLD);
+  const capGeo = new THREE.CylinderGeometry(3.15, 3.15, 0.35, 8);
+  b.paint.geo(capGeo, new THREE.Matrix4().makeTranslation(0, yL + 6.75, 0), GOLD);
+  capGeo.dispose();
 
   // imperial crown: four copper arch ribs meeting at an orb
   const yC = yL + 6.9;

@@ -110,6 +110,10 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(peak, t0 + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
     osc.connect(g).connect(this.master);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
     osc.start(t0);
     osc.stop(t0 + attack + decay + 0.05);
   }
@@ -150,6 +154,11 @@ export class GameAudio {
     g.gain.setValueAtTime(peak, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     src.connect(filt).connect(g).connect(this.master);
+    src.onended = () => {
+      src.disconnect();
+      filt.disconnect();
+      g.disconnect();
+    };
     src.start(t0);
   }
 
@@ -294,23 +303,24 @@ export class GameAudio {
     this.noise({ dur: 0.28, peak: 0.07, freq: 920, type: "bandpass" });
   }
 
-  /** Helper routing a node through a stereo panner into master output. */
-  private pannedDest(pan: number): AudioNode {
+  /** Helper routing a node through a disposable stereo panner into master output. */
+  private createPannedDest(pan: number): { node: AudioNode; dispose: () => void } {
     if (!this.ctx || !this.master) throw new Error("Audio not initialized");
     if (typeof this.ctx.createStereoPanner === "function") {
       const p = this.ctx.createStereoPanner();
       p.pan.value = Math.max(-1, Math.min(1, pan));
       p.connect(this.master);
-      return p;
+      return { node: p, dispose: () => p.disconnect() };
     }
-    return this.master;
+    return { node: this.master, dispose: () => {} };
   }
 
   /** Spatially panned tropical night cricket / cicada chirp. */
   mangroveInsectChirp(pan = 0) {
     const ctx = this.ensure();
     if (!ctx || !this.master || this.muted) return;
-    const dest = this.pannedDest(pan);
+    const panned = this.createPannedDest(pan);
+    const dest = panned.node;
     const baseF = 3850 + Math.random() * 750;
     const pulses = 3 + Math.floor(Math.random() * 3);
     for (let i = 0; i < pulses; i++) {
@@ -324,6 +334,12 @@ export class GameAudio {
       g.gain.exponentialRampToValueAtTime(0.016, t0 + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.048);
       osc.connect(g).connect(dest);
+      const isLast = i === pulses - 1;
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+        if (isLast) panned.dispose();
+      };
       osc.start(t0);
       osc.stop(t0 + 0.055);
     }
@@ -333,7 +349,8 @@ export class GameAudio {
   mangroveFrog(pan = 0) {
     const ctx = this.ensure();
     if (!ctx || !this.master || this.muted) return;
-    const dest = this.pannedDest(pan);
+    const panned = this.createPannedDest(pan);
+    const dest = panned.node;
     const baseF = 110 + Math.random() * 32;
     for (let i = 0; i < 2; i++) {
       const t0 = ctx.currentTime + i * 0.24;
@@ -350,6 +367,13 @@ export class GameAudio {
       g.gain.exponentialRampToValueAtTime(0.042, t0 + 0.025);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
       osc.connect(bp).connect(g).connect(dest);
+      const isLast = i === 1;
+      osc.onended = () => {
+        osc.disconnect();
+        bp.disconnect();
+        g.disconnect();
+        if (isLast) panned.dispose();
+      };
       osc.start(t0);
       osc.stop(t0 + 0.18);
     }
@@ -359,7 +383,8 @@ export class GameAudio {
   mangroveBird(pan = 0) {
     const ctx = this.ensure();
     if (!ctx || !this.master || this.muted) return;
-    const dest = this.pannedDest(pan);
+    const panned = this.createPannedDest(pan);
+    const dest = panned.node;
     const f1 = 520 + Math.random() * 140;
     const notes = [f1, f1 * 0.82];
     notes.forEach((f, i) => {
@@ -373,6 +398,12 @@ export class GameAudio {
       g.gain.exponentialRampToValueAtTime(0.026, t0 + 0.05);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.32);
       osc.connect(g).connect(dest);
+      const isLast = i === notes.length - 1;
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+        if (isLast) panned.dispose();
+      };
       osc.start(t0);
       osc.stop(t0 + 0.35);
     });
@@ -382,7 +413,8 @@ export class GameAudio {
   mangroveLeafRustle(pan = 0) {
     const ctx = this.ensure();
     if (!ctx || !this.master || this.muted) return;
-    const dest = this.pannedDest(pan);
+    const panned = this.createPannedDest(pan);
+    const dest = panned.node;
     const dur = 1.25;
     const len = Math.floor(ctx.sampleRate * dur);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -401,6 +433,12 @@ export class GameAudio {
     const g = ctx.createGain();
     g.gain.value = 0.028;
     src.connect(bp).connect(g).connect(dest);
+    src.onended = () => {
+      src.disconnect();
+      bp.disconnect();
+      g.disconnect();
+      panned.dispose();
+    };
     src.start();
   }
 
@@ -408,7 +446,8 @@ export class GameAudio {
   canalQuayBump(pan = 0) {
     const ctx = this.ensure();
     if (!ctx || !this.master || this.muted) return;
-    const dest = this.pannedDest(pan);
+    const panned = this.createPannedDest(pan);
+    const dest = panned.node;
     const t0 = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = "triangle";
@@ -419,8 +458,31 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(0.09, t0 + 0.015);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
     osc.connect(g).connect(dest);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+      panned.dispose();
+    };
     osc.start(t0);
     osc.stop(t0 + 0.24);
+  }
+
+  /** Cleanly close the AudioContext and release ambient graph resources. */
+  dispose() {
+    this.ambientOn = false;
+    this.seaAmbGain = null;
+    this.mangroveAmbGain = null;
+    this.canalAmbGain = null;
+    this.rumbleGain = null;
+    this.rainGain = null;
+    if (this.master) {
+      this.master.disconnect();
+      this.master = null;
+    }
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
   }
 
   /** Atmospheric chime cue when crossing into a new biome. */

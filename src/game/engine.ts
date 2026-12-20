@@ -458,7 +458,7 @@ interface Shipwreck {
 
 interface BellBuoy {
   group: THREE.Group;
-  light: THREE.PointLight;
+  beaconMat: THREE.MeshBasicMaterial;
   active: boolean;
   x: number;
   z: number;
@@ -923,9 +923,10 @@ export class GameEngine {
   private currentBiomeName = "Dusk Shallows";
   private lastBiomeAnnounced = "dusk";
   private lastLighthouseTriggered = 0;
+  private havenLight!: THREE.PointLight;
+  private pauseRenderDirty = false;
   private lighthouse!: THREE.Group;
   private lighthouseBeam!: THREE.Group;
-  private lighthouseLight!: THREE.PointLight;
   private shipwrecks: Shipwreck[] = [];
   private buoys: BellBuoy[] = [];
   private shipwreckTimer = 14;
@@ -1057,6 +1058,7 @@ export class GameEngine {
   private pDrag!: Float32Array;
   private pCount = 0;
   private pWasActive = false;
+  private pColorSizeDirty = false;
 
   // weather
   private rain!: THREE.LineSegments;
@@ -1220,6 +1222,9 @@ export class GameEngine {
     const fill = new THREE.DirectionalLight(0xffcf9e, 0.62);
     fill.position.set(6, 8, 15);
     this.scene.add(fill);
+    // Single permanent shared haven PointLight (intensity 0 when idle) keeps NUM_POINT_LIGHTS fixed at 2
+    this.havenLight = new THREE.PointLight(0xffb84d, 0, 200, 1.4);
+    this.scene.add(this.havenLight);
 
     for (let i = 0; i < this.NG; i++) {
       this.uGlowPos.push(new THREE.Vector4(0, 0, 0, 0));
@@ -1268,8 +1273,11 @@ export class GameEngine {
       if (this.state !== "paused") {
         this.update(dt);
         this.monitor(ms);
+        this.render();
+      } else if (this.pauseRenderDirty) {
+        this.pauseRenderDirty = false;
+        this.render();
       }
-      this.render();
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -1322,6 +1330,7 @@ export class GameEngine {
     const isCanal = this.environment === "canal";
     this.audio.setEnvironment(this.environment);
     this.seaGroup.visible = isSea;
+    for (const m of this.speciesMeshes) m.visible = isSea;
     if (isSea && this.seaHills.length) {
       this.resetSeaScenery(this.boat?.position.z ?? 0);
     }
@@ -1534,12 +1543,17 @@ export class GameEngine {
   }
 
   togglePause() {
-    if (this.state === "playing") this.setState("paused");
-    else if (this.state === "paused") this.resume();
+    if (this.state === "playing") {
+      this.pauseRenderDirty = true;
+      this.setState("paused");
+    } else if (this.state === "paused") this.resume();
   }
 
   pause() {
-    if (this.state === "playing") this.setState("paused");
+    if (this.state === "playing") {
+      this.pauseRenderDirty = true;
+      this.setState("paused");
+    }
   }
 
   resume() {
@@ -1802,6 +1816,7 @@ export class GameEngine {
     this.fovBase = this.fovFor(w / h);
     this.camera.fov = this.fovBase;
     this.camera.updateProjectionMatrix();
+    if (this.state === "paused") this.pauseRenderDirty = true;
   };
 
   private onVisibility = () => {
@@ -2342,7 +2357,19 @@ export class GameEngine {
       if (seenMats.has(mat)) return;
       seenMats.add(mat);
       const anyMat = mat as unknown as Record<string, unknown>;
-      for (const k of ["map", "bumpMap", "emissiveMap", "roughnessMap"] as const) {
+      for (const k of [
+        "map",
+        "alphaMap",
+        "aoMap",
+        "bumpMap",
+        "emissiveMap",
+        "envMap",
+        "lightMap",
+        "metalnessMap",
+        "normalMap",
+        "roughnessMap",
+        "specularMap",
+      ] as const) {
         const tex = anyMat[k];
         if (tex instanceof THREE.Texture && tex !== this.glowTex && !seenTexs.has(tex)) {
           seenTexs.add(tex);
@@ -2352,8 +2379,8 @@ export class GameEngine {
       mat.dispose();
     };
     old.traverse((o) => {
-      if (o instanceof THREE.Mesh || o instanceof THREE.Sprite) {
-        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      if (o instanceof THREE.Mesh || o instanceof THREE.Sprite || o instanceof THREE.LineSegments) {
+        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
         const mat = o.material as THREE.Material | THREE.Material[] | undefined;
         if (Array.isArray(mat)) mat.forEach(disposeBoatMat);
         else if (mat) disposeBoatMat(mat);
@@ -3136,8 +3163,7 @@ export class GameEngine {
       });
 
       mat.onBeforeCompile = (shader) => {
-        shader.vertexShader =
-          `attribute vec2 aSwim;\nattribute vec2 aFlex;\n` + shader.vertexShader;
+        shader.vertexShader = `attribute vec2 aSwim;\n` + shader.vertexShader;
         shader.vertexShader = shader.vertexShader.replace(
           "#include <beginnormal_vertex>",
           `#include <beginnormal_vertex>
@@ -3156,9 +3182,6 @@ export class GameEngine {
             ${WAVE}
             transformed.x += swimLat;
             transformed.z += 0.5 * swimSlope * swimSlope * (0.53 - position.z) * 0.3;
-            float scull = sin(aSwim.x * 0.55 + position.z * 6.0);
-            transformed.y += scull * aFlex.y * 0.045;
-            transformed.x += cos(aSwim.x * 0.55) * aFlex.y * sign(position.x) * 0.018;
           }`,
         );
       };
@@ -3521,10 +3544,9 @@ export class GameEngine {
   }
 
   private buildBiomes() {
-    const lh = makeLighthouseGroup();
+    const lh = makeLighthouseGroup(false);
     this.lighthouse = lh.group;
     this.lighthouseBeam = lh.beamPivot;
-    this.lighthouseLight = lh.light;
     this.lighthouse.visible = false;
     this.scene.add(this.lighthouse);
 
@@ -3541,7 +3563,7 @@ export class GameEngine {
       this.scene.add(bb.group);
       this.buoys.push({
         group: bb.group,
-        light: bb.light,
+        beaconMat: bb.beaconMat,
         active: false,
         x: 0,
         z: 0,
@@ -3782,7 +3804,7 @@ export class GameEngine {
       this.forkIslets.push({ mesh: m, x: 0, z: 0, halfW: 2.75, halfL: 7.4, active: false, passed: false });
     }
 
-    this.spiritHaven = makeSpiritTreeHavenGroup(barkTex);
+    this.spiritHaven = makeSpiritTreeHavenGroup(barkTex, false);
     this.spiritHaven.group.visible = false;
     this.mangroveGroup.add(this.spiritHaven.group);
 
@@ -4114,14 +4136,18 @@ export class GameEngine {
       this.canalMaterials.glass,
     ];
     const slotCount = 6;
+    const initBlocks = this.canalDistrictBlocks[0];
+    const initGlows = this.canalGlowGeos[0];
     for (let i = 0; i < slotCount; i++) {
       const group = new THREE.Group();
-      const meshes = mats.map((mt) => {
-        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mt);
+      const b = initBlocks[i % initBlocks.length];
+      const initGeos = [b.brick, b.stone, b.paint, b.roof, b.glass];
+      const meshes = mats.map((mt, mi) => {
+        const mesh = new THREE.Mesh(initGeos[mi], mt);
         mesh.frustumCulled = false;
         return mesh;
       });
-      const glow = new THREE.Points(new THREE.BufferGeometry(), this.canalGlowMat);
+      const glow = new THREE.Points(initGlows[i % initGlows.length], this.canalGlowMat);
       glow.frustumCulled = false;
       for (const x of meshes) group.add(x);
       group.add(glow);
@@ -5052,6 +5078,7 @@ export class GameEngine {
     this.pMax[k] = life;
     this.pGrav[k] = grav;
     this.pDrag[k] = drag;
+    this.pColorSizeDirty = true;
   }
 
   private burst(
@@ -5629,11 +5656,18 @@ export class GameEngine {
     const milestoneZ = -nextMilestoneM * 10;
     const distToMilestoneM = (bz - milestoneZ) / 10;
 
+    let havenLightActive = false;
     if (isSea && distToMilestoneM < 220 && distToMilestoneM > -30) {
       this.lighthouse.visible = true;
-      this.lighthouse.position.set(34, this.surf(34, milestoneZ) - 2.5, milestoneZ);
+      const ly = this.surf(34, milestoneZ) - 2.5;
+      this.lighthouse.position.set(34, ly, milestoneZ);
       this.lighthouseBeam.rotation.y = this.t * 0.8;
-      this.lighthouseLight.intensity = 180;
+      this.havenLight.color.setHex(0xffb84d);
+      this.havenLight.position.set(34, ly + 45.5, milestoneZ);
+      this.havenLight.distance = 200;
+      this.havenLight.decay = 1.4;
+      this.havenLight.intensity = 180;
+      havenLightActive = true;
 
       if (this.state === "playing" && bz <= milestoneZ && this.lastLighthouseTriggered < nextMilestoneM) {
         this.lastLighthouseTriggered = nextMilestoneM;
@@ -5678,7 +5712,12 @@ export class GameEngine {
       this.spiritHaven.group.visible = true;
       this.spiritHaven.group.position.set(0, 0, milestoneZ);
       this.spiritHaven.auraMat.opacity = 0.20 + 0.14 * Math.sin(this.t * 3.0);
-      this.spiritHaven.light.intensity = 78 + 20 * Math.sin(this.t * 2.6);
+      this.havenLight.color.setHex(0x43e6c1);
+      this.havenLight.position.set(0, 9.5, milestoneZ);
+      this.havenLight.distance = 55;
+      this.havenLight.decay = 1.5;
+      this.havenLight.intensity = 78 + 20 * Math.sin(this.t * 2.6);
+      havenLightActive = true;
 
       if (this.state === "playing" && bz <= milestoneZ && this.lastSpiritHavenTriggered < nextMilestoneM) {
         this.lastSpiritHavenTriggered = nextMilestoneM;
@@ -5718,6 +5757,7 @@ export class GameEngine {
     } else {
       if (this.spiritHaven) this.spiritHaven.group.visible = false;
     }
+    if (!havenLightActive) this.havenLight.intensity = 0;
 
     // ---------- canal district bridge havens (canal mode every 200m) ----------
     if (isCanal && this.state === "playing" && bz <= milestoneZ && this.lastCanalHavenTriggered < nextMilestoneM) {
@@ -6506,8 +6546,8 @@ export class GameEngine {
       this.boltGlow.visible = on;
     }
 
-    // ---------- swimming fishes ----------
-    this.updateFishes(dt, bx, bz);
+    // ---------- swimming fishes (Sea mode only) ----------
+    if (isSea) this.updateFishes(dt, bx, bz);
 
     // ---------- shipwrecks ----------
     for (const s of this.shipwrecks) {
@@ -6538,7 +6578,8 @@ export class GameEngine {
       b.group.position.y = this.surf(b.x, b.z) - 0.2;
       b.group.rotation.z = Math.sin(this.t * 2.2 + b.phase) * 0.16;
       b.group.rotation.x = Math.cos(this.t * 1.8 + b.phase) * 0.12;
-      b.light.intensity = 1.4 + Math.sin(this.t * 6 + b.phase) * 1.0;
+      const bPulse = 0.55 + 0.45 * Math.sin(this.t * 6 + b.phase);
+      b.beaconMat.color.setRGB(0.28 * bPulse + 0.1, 1.0 * bPulse, 0.68 * bPulse);
 
       if (!b.sounded && Math.abs(b.z - bz) < 22 && Math.abs(b.x - bx) < 18) {
         b.sounded = true;
@@ -6605,12 +6646,30 @@ export class GameEngine {
       this.pAlpha[i] = Math.min(1, (this.pLife[i] / this.pMax[i]) * 1.6);
     }
     this.pGeo.setDrawRange(0, this.pCount);
-    if (this.pCount > 0 || this.pWasActive) {
-      this.pGeo.getAttribute("position").needsUpdate = true;
-      this.pGeo.getAttribute("aColor").needsUpdate = true;
-      this.pGeo.getAttribute("aSize").needsUpdate = true;
-      this.pGeo.getAttribute("aAlpha").needsUpdate = true;
-      this.pWasActive = this.pCount > 0;
+    if (this.pCount > 0) {
+      const posAttr = this.pGeo.getAttribute("position") as THREE.BufferAttribute;
+      const alphaAttr = this.pGeo.getAttribute("aAlpha") as THREE.BufferAttribute;
+      posAttr.clearUpdateRanges();
+      posAttr.addUpdateRange(0, this.pCount * 3);
+      posAttr.needsUpdate = true;
+      alphaAttr.clearUpdateRanges();
+      alphaAttr.addUpdateRange(0, this.pCount);
+      alphaAttr.needsUpdate = true;
+      if (this.pColorSizeDirty) {
+        const colAttr = this.pGeo.getAttribute("aColor") as THREE.BufferAttribute;
+        const sizeAttr = this.pGeo.getAttribute("aSize") as THREE.BufferAttribute;
+        colAttr.clearUpdateRanges();
+        colAttr.addUpdateRange(0, this.pCount * 3);
+        colAttr.needsUpdate = true;
+        sizeAttr.clearUpdateRanges();
+        sizeAttr.addUpdateRange(0, this.pCount);
+        sizeAttr.needsUpdate = true;
+        this.pColorSizeDirty = false;
+      }
+      this.pWasActive = true;
+    } else if (this.pWasActive) {
+      this.pWasActive = false;
+      this.pColorSizeDirty = false;
     }
 
     // ---------- camera ----------
@@ -6880,6 +6939,7 @@ export class GameEngine {
       this.pMax[i] = this.pMax[last];
       this.pGrav[i] = this.pGrav[last];
       this.pDrag[i] = this.pDrag[last];
+      this.pColorSizeDirty = true;
     }
     this.pCount--;
   }
@@ -6887,12 +6947,15 @@ export class GameEngine {
 
 /* ---------------- helpers ---------------- */
 
+const SUN_DIR = new THREE.Vector3(-0.38, 0.115, -0.918).normalize();
+const MOON_DIR = new THREE.Vector3(-0.18, 0.38, -0.91).normalize();
+
 function sunDir(): THREE.Vector3 {
-  return new THREE.Vector3(-0.38, 0.115, -0.918).normalize();
+  return SUN_DIR;
 }
 
 function moonDir(): THREE.Vector3 {
-  return new THREE.Vector3(-0.18, 0.38, -0.91).normalize();
+  return MOON_DIR;
 }
 
 function rod(a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material): THREE.Mesh {

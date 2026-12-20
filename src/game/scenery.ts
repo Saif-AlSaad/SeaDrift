@@ -1316,10 +1316,10 @@ export const ISLAND_FRAG = /* glsl */ `
    BIOME SCENERY: LIGHTHOUSE HAVEN, SHIPWRECKS & BELL BUOYS
    ================================================================ */
 
-export function makeLighthouseGroup(): {
+export function makeLighthouseGroup(includeLight = true): {
   group: THREE.Group;
   beamPivot: THREE.Group;
-  light: THREE.PointLight;
+  light: THREE.PointLight | null;
 } {
   const group = new THREE.Group();
 
@@ -1402,9 +1402,11 @@ export function makeLighthouseGroup(): {
   lampCore.position.y = 12 + 33.5;
   group.add(lampCore);
 
-  const light = new THREE.PointLight(0xffb84d, 80, 200, 1.4);
-  light.position.y = 12 + 33.5;
-  group.add(light);
+  const light = includeLight ? new THREE.PointLight(0xffb84d, 80, 200, 1.4) : null;
+  if (light) {
+    light.position.y = 12 + 33.5;
+    group.add(light);
+  }
 
   // 5. Copper Cupola Roof + Spire
   const roofGeo = new THREE.ConeGeometry(4.8, 3.8, 16);
@@ -1497,15 +1499,17 @@ export function makeShipwreckGroup(): THREE.Group {
   spar.rotation.y = 0.45;
   group.add(spar);
 
-  // Bioluminescent green-emerald barnacles
-  const glowLight = new THREE.PointLight(0x28f090, 8, 18, 1.6);
-  glowLight.position.set(0.5, 1.2, 0);
-  group.add(glowLight);
+  // Bioluminescent green-emerald barnacles (emissive mesh instead of a PointLight to keep light count fixed)
+  const barnacleGeo = new THREE.IcosahedronGeometry(0.42, 0);
+  const barnacleMat = new THREE.MeshBasicMaterial({ color: 0x28f090 });
+  const barnacle = new THREE.Mesh(barnacleGeo, barnacleMat);
+  barnacle.position.set(0.5, 1.2, 0);
+  group.add(barnacle);
 
   return group;
 }
 
-export function makeBellBuoyGroup(): { group: THREE.Group; light: THREE.PointLight } {
+export function makeBellBuoyGroup(): { group: THREE.Group; beaconMat: THREE.MeshBasicMaterial } {
   const group = new THREE.Group();
 
   // Float cylinder (red maritime buoy)
@@ -1541,9 +1545,5 @@ export function makeBellBuoyGroup(): { group: THREE.Group; light: THREE.PointLig
   beaconCore.position.y = 4.3;
   group.add(beaconCore);
 
-  const light = new THREE.PointLight(0x40ffaa, 6, 16, 1.4);
-  light.position.y = 4.3;
-  group.add(light);
-
-  return { group, light };
+  return { group, beaconMat: beaconCoreMat };
 }
